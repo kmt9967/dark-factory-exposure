@@ -1,0 +1,316 @@
+package core
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"exposure/internal/planner"
+	"exposure/internal/wire"
+)
+
+// TestLimits plays the largest data volume of §2 and prints what every operation costs. It
+// takes a minute or so, and runs only when asked for, with the CPUs and memory of §2:
+//
+//	docker run --rm --cpus 2 --memory 3g -e EXPOSURE_LIMITS=1 -v "$PWD":/src -w /src \
+//	    golang:1.25 go test -run TestLimits -v ./internal/core
+func TestLimits(t *testing.T) {
+	if os.Getenv("EXPOSURE_LIMITS") == "" {
+		t.Skip("set EXPOSURE_LIMITS=1 to measure")
+	}
+	t.Run("full quarter", func(t *testing.T) { fullQuarter(t) })
+	t.Run("one package for all", func(t *testing.T) { onePackageForAll(t) })
+}
+
+const (
+	fullDeployments, fullPackages, fullReleases = 300, 100, 3000
+	fullAdvisories, fullRunning, fullDays       = 600, 30, 180
+)
+
+// clock collects how long each kind of operation took.
+type clock struct {
+	t     testing.TB
+	names []string
+	took  map[string][]time.Duration
+}
+
+func (c *clock) time(name string, limit time.Duration, f func()) {
+	start := time.Now()
+	f()
+	d := time.Since(start)
+	c.add(name, d)
+	if d > limit {
+		c.t.Errorf("%s took %v, the limit is %v", name, d, limit)
+	}
+}
+
+func (c *clock) add(name string, d time.Duration) {
+	if c.took == nil {
+		c.took = map[string][]time.Duration{}
+	}
+	if c.took[name] == nil {
+		c.names = append(c.names, name)
+	}
+	c.took[name] = append(c.took[name], d)
+}
+
+func (c *clock) print() {
+	for _, name := range c.names {
+		all := c.took[name]
+		slices.Sort(all)
+		c.t.Logf("%-34s n=%-6d p50=%-12v p99=%-12v max=%v", name, len(all),
+			all[len(all)/2], all[len(all)*99/100], all[len(all)-1])
+	}
+}
+
+// planAndSplit times a plan request as a whole, and the core's share of it: all but the planner.
+func (c *clock) planAndSplit(g *rig, day int) {
+	plan, planning := g.s.plan, time.Duration(0)
+	g.s.plan = func(in *planner.Input) []planner.Upgrade {
+		start := time.Now()
+		defer func() { planning = time.Since(start) }()
+		return plan(in)
+	}
+	r := request(opsToken, "plans", "", fmt.Sprint("split", day), fmt.Sprintf(`{"day":%d,"slots":1000}`, day))
+	start := time.Now()
+	answer := g.s.Execute(r)
+	total := time.Since(start)
+	g.s.plan = plan
+	g.want(answer, 201, "")
+	c.add("POST /plans, 1,000 slots", total)
+	c.add("  of that all but the planner", total-planning)
+}
+
+func memory() string {
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	return fmt.Sprintf("%d MB live, %d MB from the system", m.HeapAlloc>>20, m.Sys>>20)
+}
+
+func fullFleet() string {
+	var teams, deployments []string
+	for i := range 20 {
+		teams = append(teams, fmt.Sprintf(`{"team_id":"t%02d","token":"team-%d"}`, i, i))
+	}
+	for i := range fullDeployments {
+		deployments = append(deployments, fmt.Sprintf(
+			`{"deployment_id":"d%03d","team_id":"t%02d","criticality":%d,"windows":[0,1,2,3,4,5,6]}`,
+			i, i%20, 1+i%5))
+	}
+	return fmt.Sprintf(`{"teams":[%s],"deployments":[%s],"feed_token":"feed-token",
+		"scanner_token":"scanner-token","ops_token":"ops-token"}`,
+		strings.Join(teams, ","), strings.Join(deployments, ","))
+}
+
+// longName is a package name of the greatest length, different from the first character on.
+func longName(i int) string { return fmt.Sprintf("%03d%s", i, strings.Repeat("-long-name", 6)) }
+
+// fullQuarter has every deployment scanned every day with 30 packages, 54,000 scans in all.
+func fullQuarter(t *testing.T) {
+	c := &clock{t: t}
+	g := &rig{t: t, dir: t.TempDir()}
+	g.open()
+	g.reset(fullFleet())
+	perPackage := fullReleases / fullPackages
+	text := func(p, r int) string { return fmt.Sprintf("%d.%d.%d", 100000000+p*7919, r*104729, r*p*31) }
+
+	released := 0
+	for day := range fullDays {
+		for ; released < fullReleases*(day+60)/(fullDays+59); released++ {
+			p, r := released%fullPackages, released/fullPackages
+			c.time("POST /releases", time.Second, func() { g.release(longName(p), day, text(p, r)) })
+		}
+		newest := released/fullPackages - 1
+		for i := fullAdvisories * day / fullDays; i < fullAdvisories*(day+1)/fullDays; i++ {
+			p := i % fullPackages
+			ranges := fmt.Sprintf(`{"introduced":null,"fixed":%q}`, text(p, min(newest+i%3, perPackage-1)))
+			c.time("POST /advisories", time.Second, func() {
+				g.adviseRange(fmt.Sprintf("ADV-%04d", i), longName(p), ranges, i%101, day)
+			})
+		}
+		for d := range fullDeployments {
+			entries := make([]string, fullRunning)
+			for k := range entries {
+				p := (d + k*3) % fullPackages
+				entries[k] = fmt.Sprintf(`{"package":%q,"version":%q}`, longName(p), text(p, max(0, newest-(d*k+day)%8)))
+			}
+			r := request(scannerToken, "scans", fmt.Sprintf("d%03d", d), fmt.Sprintf("%08x-%d-%d", d*day*2654435761, day, d),
+				fmt.Sprintf(`{"day":%d,"packages":[%s]}`, day, strings.Join(entries, ",")))
+			c.time("POST scans", time.Second, func() {
+				if a := g.s.Execute(r); a.Status != 200 {
+					t.Fatalf("%s", a.Body)
+				}
+			})
+		}
+		c.time("POST /plans, 1,000 slots", time.Second, func() { g.planned(fmt.Sprintf(`{"day":%d,"slots":1000}`, day)) })
+		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
+		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken) })
+	}
+	summary := g.s.Summary(opsToken)
+	t.Logf("state: %s; memory: %s", summary.Body, memory())
+
+	var doc []byte
+	c.time("export", time.Second, func() { doc, _ = g.s.Export() })
+	file, _ := os.Stat(g.dir + "/journal")
+	t.Logf("journal %d MB, document %d MB", file.Size()>>20, len(doc)>>20)
+	c.time("import", 10*time.Second, func() {
+		if err := g.s.Import(doc); err != nil {
+			t.Fatal(err)
+		}
+	})
+	c.time("export after import", time.Second, func() { g.s.Export() })
+	g.body(g.s.Summary(opsToken), 200, string(summary.Body))
+	t.Logf("memory after import: %s", memory())
+	c.time("restart after import", 10*time.Second, g.restart)
+	g.s.Close()
+
+	g.open()
+	c.time("reset", 10*time.Second, func() { g.reset(fullFleet()) })
+	c.print()
+	restartRaw(t, doc, string(summary.Body))
+}
+
+// restartRaw measures a start from a journal that was written record by record, as a running
+// service leaves it.
+func restartRaw(t *testing.T, doc []byte, summary string) {
+	g := &rig{t: t, dir: t.TempDir()}
+	g.open()
+	if err := g.s.Import(doc); err != nil {
+		t.Fatal(err)
+	}
+	blocks := g.s.journal.Blocks()
+	g.s.Close()
+	g.dir = t.TempDir()
+	g.open()
+	for _, b := range blocks {
+		if err := b.Records(g.s.journal.Append); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.s.Close()
+	blocks, g.s = nil, nil
+	runtime.GC()
+	start := time.Now()
+	g.open()
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("a start took %v", d)
+	} else {
+		t.Logf("start from the raw journal: %v; memory: %s", d, memory())
+	}
+	g.body(g.s.Summary(opsToken), 200, summary)
+	g.s.Close()
+}
+
+// onePackageRig builds the state of onePackageForAll.
+func onePackageRig(t testing.TB, c *clock) *rig {
+	g := &rig{t: t, dir: t.TempDir()}
+	g.open()
+	g.reset(fullFleet())
+	text := minorPatch
+	for i := range fullReleases {
+		c.time("POST /releases", time.Second, func() { g.release("libz", 0, text((i*1009)%fullReleases)) })
+	}
+	for d := range fullDeployments {
+		g.scan(fmt.Sprintf("d%03d", d), text(d%20), 0)
+	}
+	for i := range fullAdvisories {
+		ranges := []string{fmt.Sprintf(`{"introduced":null,"fixed":%q}`, text(30+i*4))}
+		for k := range 9 {
+			ranges = append(ranges, fmt.Sprintf(`{"introduced":%q,"fixed":%q}`, text(2450+k*60+i%20), text(2480+k*60+i%25)))
+		}
+		c.time("POST /advisories", time.Second, func() {
+			g.adviseRange(fmt.Sprintf("ADV-%04d", i), "libz", strings.Join(ranges, ","), i%101, 0)
+		})
+	}
+	return g
+}
+
+func minorPatch(r int) string { return fmt.Sprintf("1.%d.%d", r/50, r%50) }
+
+// BenchmarkPlannerInput builds the planner's input at its largest, 180,000 open exposures.
+func BenchmarkPlannerInput(b *testing.B) {
+	g := onePackageRig(b, &clock{t: b})
+	defer g.s.Close()
+	for _, changed := range []bool{false, true} {
+		b.Run(fmt.Sprintf("changed=%v", changed), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if changed {
+					g.s.state.packageList[0].forPlanner = nil
+				}
+				g.s.state.plannerInput(1, 1000)
+			}
+		})
+	}
+}
+
+// onePackageForAll is the worst input of a plan: all releases and advisories belong to one
+// package that every deployment runs, with 10 ranges each, so 180,000 exposures are open.
+func onePackageForAll(t *testing.T) {
+	c := &clock{t: t}
+	g := onePackageRig(t, c)
+	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken).Body, memory())
+
+	for day := range 20 {
+		c.time("input, package changed", time.Second, func() {
+			g.s.state.packageList[0].forPlanner = nil
+			g.s.state.plannerInput(int64(day), 1000)
+		})
+		var in *planner.Input
+		c.time("input", time.Second, func() { in = g.s.state.plannerInput(int64(day), 1000) })
+		lawful := g.s.plan(in)
+		c.time("check that finds nothing to repair", time.Second, func() { settle(in, lawful) })
+		c.time("check that builds the whole plan", time.Second, func() { settle(in, nil) })
+		in.Quick = true
+		c.time("planner, quick", time.Second, func() { g.s.plan(in) })
+		in.Quick = false
+		c.time("planner, full", time.Second, func() { g.s.plan(in) })
+		c.planAndSplit(g, day)
+		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken) })
+		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
+		c.time("POST scans, 600 exposures", time.Second, func() { g.scan("d007", minorPatch(day%20), day) })
+	}
+
+	together := func(name string, call func(i int) wire.Response) {
+		for round := range 5 {
+			var all sync.WaitGroup
+			c.time(name, time.Second, func() {
+				for i := range 50 {
+					all.Add(1)
+					go func() {
+						defer all.Done()
+						if r := call(round*50 + i); r.Status != 200 && r.Status != 201 && r.Status != 409 {
+							t.Errorf("%s: %s", name, r.Body)
+						}
+					}()
+				}
+				all.Wait()
+			})
+		}
+	}
+	// Days rise in the order the requests are decided in, so that none is refused as stale.
+	var next sync.Mutex
+	day := 100
+	together("50 plans at once, all carried out", func(int) wire.Response {
+		next.Lock()
+		day++
+		r := request(opsToken, "plans", "", fmt.Sprint("plan", day), fmt.Sprintf(`{"day":%d,"slots":1000}`, day))
+		g.s.plansWaiting.Add(1) // as if all 50 stood at the service's own lock
+		a := g.s.Execute(r)
+		g.s.plansWaiting.Add(-1)
+		next.Unlock()
+		return a
+	})
+	together("50 summaries at once", func(int) wire.Response { return g.s.Summary(opsToken) })
+	together("50 exposure pages at once", func(i int) wire.Response {
+		return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AfterDeployment: fmt.Sprintf("d%03d", i%300), AfterAdvisory: "A"})
+	})
+	c.print()
+	g.s.Close()
+}

@@ -1,6 +1,9 @@
 package planner
 
-import "sort"
+import (
+	"cmp"
+	"slices"
+)
 
 // startingPlan is the starting policy of specification §14: exposures by weight, each closed by
 // the oldest release that does it. It is the reference the planner is measured against and the
@@ -14,7 +17,11 @@ func startingPlan(in *Input, newest [][]int) []Upgrade {
 		deployment, pkg, release, advisory int
 		weight                             int64
 	}
-	var pairs []pair
+	possible := 0
+	for d := range in.Deployments {
+		possible += len(in.Deployments[d].Running)
+	}
+	pairs := make([]pair, 0, possible)
 	for d := range in.Deployments {
 		deployment := &in.Deployments[d]
 		if !inWindow(deployment, in.Day) {
@@ -38,16 +45,15 @@ func startingPlan(in *Input, newest [][]int) []Upgrade {
 			}
 		}
 	}
-	sort.Slice(pairs, func(i, j int) bool {
-		a, b := &pairs[i], &pairs[j]
+	slices.SortFunc(pairs, func(a, b pair) int {
 		if a.weight != b.weight {
-			return a.weight > b.weight
+			return cmp.Compare(b.weight, a.weight)
 		}
 		if a.deployment != b.deployment {
-			return a.deployment < b.deployment
+			return cmp.Compare(a.deployment, b.deployment)
 		}
-		return in.Packages[a.pkg].Advisories[a.advisory].ID <
-			in.Packages[b.pkg].Advisories[b.advisory].ID
+		return cmp.Compare(in.Packages[a.pkg].Advisories[a.advisory].ID,
+			in.Packages[b.pkg].Advisories[b.advisory].ID)
 	})
 	plan := []Upgrade{}
 	for _, p := range pairs {

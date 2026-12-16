@@ -50,7 +50,7 @@ func worst(used, slots int, quick bool) *Input {
 }
 
 // BenchmarkPlan measures the inputs that cost the most: the limit for one plan is 100 ms, with
-// Quick 10 ms, on one core.
+// Quick 4 ms.
 func BenchmarkPlan(b *testing.B) {
 	for _, quick := range []bool{false, true} {
 		for _, used := range []int{1, 5, 30, 100} {

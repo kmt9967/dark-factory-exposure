@@ -5,12 +5,15 @@ package planner
 //
 // Every pair of a deployment and a package that can be upgraded today gets a value: the loss
 // that an upgrade today avoids, compared with leaving the pair for a later window (value.go).
-// The most valuable pairs get the slots. With Quick, or beyond the fixed amount of work, a
-// closed formula (index.go) gives the value instead.
+// The most valuable pairs get the slots. Beyond the fixed amount of work a closed formula
+// (index.go) gives the value instead. With Quick the plan is the starting policy's, which needs
+// the least work: many requests are waiting then, and an answer in time matters most.
 func Plan(in *Input) []Upgrade {
 	newest := newestOutside(in.Packages)
-	if plan := bestPlan(in, newest); legal(in, newest, plan) {
-		return plan
+	if !in.Quick {
+		if plan := bestPlan(in, newest); legal(in, newest, plan) {
+			return plan
+		}
 	}
 	return startingPlan(in, newest)
 }
@@ -34,10 +37,8 @@ func bestPlan(in *Input, newest [][]int) []Upgrade {
 		return plan
 	}
 	o := learn(in)
-	candidates := quickCandidates(in, o, newest, !in.Quick)
-	if !in.Quick {
-		judgeAll(in, o, candidates)
-	}
+	candidates := quickCandidates(in, o, newest)
+	judgeAll(in, o, candidates)
 	for i := range candidates {
 		c := &candidates[i]
 		if len(plan) == in.Slots || !c.closes && c.value <= 0 {

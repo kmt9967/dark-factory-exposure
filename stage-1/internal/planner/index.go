@@ -21,8 +21,8 @@ type candidate struct {
 const nearDays = 7
 
 // quickCandidates lists the pairs that can be upgraded today, best first by a closed formula.
-// With idle it lists, after them, the pairs whose upgrade closes nothing today.
-func quickCandidates(in *Input, o *outlook, newest [][]int, idle bool) []candidate {
+// After them come the pairs whose upgrade closes nothing today.
+func quickCandidates(in *Input, o *outlook, newest [][]int) []candidate {
 	var all []candidate
 	near := make([][]float64, len(in.Packages))
 	for p := range near {
@@ -44,7 +44,7 @@ func quickCandidates(in *Input, o *outlook, newest [][]int, idle bool) []candida
 			c := candidate{deployment: d, pkg: running.Package, running: running,
 				closes: closable(running, newest[running.Package]),
 				target: len(pkg.Releases) - 1}
-			if !c.closes && (!idle || running.Release == c.target) {
+			if !c.closes && running.Release == c.target {
 				continue
 			}
 			if c.closes {

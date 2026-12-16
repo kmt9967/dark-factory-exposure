@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"time"
 
 	"exposure/internal/wire"
 )
@@ -25,15 +26,35 @@ type Core interface {
 	Import([]byte) error
 }
 
+// How long a request body may take to arrive. Without a limit a client that stops sending
+// holds its connection, and whatever it had been given, for as long as it likes.
+const (
+	bodyTimeout   = 10 * time.Second
+	importTimeout = 30 * time.Second
+)
+
+// Import bodies can be very large, so only so many are held in memory at once. More than
+// one, so that a client that stalls does not make the others wait.
+const importBuffers = 4
+
 // Server routes requests to a Core.
 type Server struct {
 	core      Core
-	importing chan struct{} // one import at a time: its body can be very large
+	buffering chan struct{} // held while an import body is in memory
+	importing chan struct{} // one import at a time: unpacking one takes much memory
+
+	bodyTimeout, importTimeout time.Duration // shortened by tests
 }
 
 // New returns the handler of the whole service.
 func New(core Core) *Server {
-	return &Server{core: core, importing: make(chan struct{}, 1)}
+	return &Server{
+		core:          core,
+		buffering:     make(chan struct{}, importBuffers),
+		importing:     make(chan struct{}, 1),
+		bodyTimeout:   bodyTimeout,
+		importTimeout: importTimeout,
+	}
 }
 
 // ServeHTTP implements http.Handler.
@@ -46,6 +67,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			write(w, wire.Error(http.StatusInternalServerError, wire.CodeInternal, "the request failed"))
 		}
 	}()
+	// Also for a body no route reads: the server drains it before it answers. A request
+	// without a body must be left alone, its connection is already being watched.
+	if r.ContentLength != 0 {
+		readWithin(w, s.bodyTimeout)
+	}
 	write(w, s.route(w, r))
 }
 

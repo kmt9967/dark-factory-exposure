@@ -76,19 +76,19 @@ func judgeAll(in *Input, o *outlook, candidates []candidate) {
 		candidates = candidates[:min(len(candidates), workUnits/scenarios)]
 		best = min(best, len(candidates))
 	}
-	price := o.slotPrice(in)
+	prices := o.slotPrices(in)
 	drawn := make([]bool, len(in.Packages))
 	for i := range candidates {
 		c := &candidates[i]
 		if !drawn[c.pkg] {
 			futures[c.pkg], drawn[c.pkg] = o.newFuture(in, c.pkg, scenarios), true
 		}
-		c.judge(in, o, futures[c.pkg], price, 0, first)
+		c.judge(in, o, futures[c.pkg], &prices, 0, first)
 	}
 	sortCandidates(candidates)
 	for i := range candidates[:best] {
 		c := &candidates[i]
-		c.judge(in, o, futures[c.pkg], price, first, scenarios)
+		c.judge(in, o, futures[c.pkg], &prices, first, scenarios)
 	}
 	sortCandidates(candidates[:best])
 }

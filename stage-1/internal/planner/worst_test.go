@@ -7,9 +7,11 @@ import (
 
 // worst builds an input at the specification's limits (§2): 300 deployments, 3,000 releases and
 // 600 advisories spread over used packages, of which every deployment runs up to 30. Every
-// window is open and every version but the newest few is exposed to every advisory.
+// deployment is in its windows and every version but the newest few is exposed to every advisory.
 func worst(used, slots int, quick bool) *Input {
-	in := &Input{Day: 100, Slots: slots, PastSlots: 2900, PastPlans: 100, Quick: quick}
+	in := &Input{Day: 100, Slots: slots, Quick: quick,
+		PastSlots: [7]int64{500, 500, 500, 500, 500, 170, 170},
+		PastPlans: [7]int{15, 15, 14, 14, 14, 14, 14}}
 	for p := 0; p < used; p++ {
 		pkg := Package{Name: fmt.Sprintf("p%03d", p)}
 		for i := 0; i < 3000/used; i++ {
@@ -29,7 +31,7 @@ func worst(used, slots int, quick bool) *Input {
 	for d := 0; d < 300; d++ {
 		dep := Deployment{ID: fmt.Sprintf("d%03d", d), Criticality: 1 + d%5}
 		for w := range dep.Windows {
-			dep.Windows[w] = true
+			dep.Windows[w] = w == 2 || d>>w&1 == 1 // day 100 is in all of them
 		}
 		for k := 0; k < min(30, used); k++ {
 			p := (d*7 + k) % used

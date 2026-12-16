@@ -13,11 +13,7 @@ type candidate struct {
 	target          int
 	value           float64 // loss avoided by upgrading today
 
-	// What judging has worked out so far (value.go): the cost of the open exposures by day, and
-	// sums over the scenarios played.
-	own   *[lookahead]float32
-	left  float64
-	moved [newestTargets]float64
+	judged *judgement // nil until the first scenario is played
 }
 
 // nearDays is the span over which the quick index averages an exposure's weight, so that weight
@@ -70,16 +66,17 @@ func quickCandidates(in *Input, o *outlook, newest [][]int, idle bool) []candida
 }
 
 // sortCandidates puts the most valuable first, those that close an exposure before the others.
-// The order of equals is that of the input, so a plan is deterministic.
+// Equals are ordered by deployment and package, so that a plan is deterministic.
 func sortCandidates(all []candidate) {
-	slices.SortStableFunc(all, func(a, b candidate) int {
+	slices.SortFunc(all, func(a, b candidate) int {
 		if a.closes != b.closes {
 			if a.closes {
 				return -1
 			}
 			return 1
 		}
-		return cmp.Compare(b.value, a.value)
+		return cmp.Or(cmp.Compare(b.value, a.value),
+			cmp.Compare(a.deployment, b.deployment), cmp.Compare(a.pkg, b.pkg))
 	})
 }
 
@@ -107,8 +104,9 @@ func (o *outlook) nearWeight(a *Advisory, day int64) float64 {
 	w := float64(a.Severity)
 	if a.Exploited >= 0 {
 		w *= exploitedFactor
-	} else if a.Likelihood > 0 {
-		w *= o.expectedFactor(float64(a.Likelihood), float64(day-a.Published), nearDays/2)
+	} else {
+		chance := o.stillToCome(float64(a.Likelihood), float64(day-a.Published))
+		w *= o.expectedFactor(chance, nearDays/2)
 	}
 	return w
 }

@@ -6,11 +6,13 @@ package planner
 
 // Input is everything the service has been told that a plan may depend on.
 type Input struct {
-	Day         int64
-	Slots       int
-	PastSlots   int64 // sum of the slots of all earlier plans
-	PastPlans   int   // how many earlier plans there were
-	Quick       bool  // other requests are waiting: use the cheap path
+	Day   int64
+	Slots int
+	// What earlier plans had to share out, by day of the week (day mod 7): the sum of their
+	// slots, and how many plans there were.
+	PastSlots   [7]int64
+	PastPlans   [7]int
+	Quick       bool // other requests are waiting: use the cheap path
 	Packages    []Package
 	Deployments []Deployment // in deployment_id order
 }

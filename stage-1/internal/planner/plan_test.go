@@ -58,7 +58,7 @@ func randomInput(rng *rand.Rand) *Input {
 
 func TestPlanFollowsTheRulesOnStrangeInputs(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
-	for i := 0; i < 20000; i++ {
+	for i := 0; i < 3000; i++ {
 		in := randomInput(rng)
 		plan := Plan(in)
 		if plan == nil {

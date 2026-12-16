@@ -30,10 +30,11 @@ type outlook struct {
 	advisoryRate []float64 // expected advisories a day, per package
 	releaseRate  []float64 // expected releases a day, per package
 	patterns     []pattern
-	fixDelays    []int             // days from an advisory no release fixed to its fix
-	exploitDelay float64           // mean days from publication to exploitation
-	hit          [maxStale]float64 // chance that a new advisory covers a version this stale
-	meanWeight   float64           // mean severity of an advisory times its expected factor
+	fixDelays    []int              // days from an advisory no release fixed to its fix
+	exploitDelay float64            // mean days from publication to exploitation
+	soon         [lookahead]float64 // chance that an exploitation to come has come by each day
+	hit          [maxStale]float64  // chance that a new advisory covers a version this stale
+	meanWeight   float64            // mean severity of an advisory times its expected factor
 }
 
 func learn(in *Input) *outlook {
@@ -118,6 +119,9 @@ func (o *outlook) learnExploitDelay(in *Input) {
 		}
 	}
 	o.exploitDelay = math.Max(1, waited/seen)
+	for s := range o.soon {
+		o.soon[s] = 1 - math.Exp(-float64(s)/o.exploitDelay)
+	}
 }
 
 // stillToCome is the chance that an advisory not exploited for age days will be.
@@ -164,43 +168,7 @@ func (o *outlook) learnRates(in *Input) {
 }
 
 // expectedFactor is the expected exploitation factor, ahead days from now, of an advisory that
-// was published age days ago and has not been exploited.
-func (o *outlook) expectedFactor(likelihood, age, ahead float64) float64 {
-	return 1 + (exploitedFactor-1)*o.stillToCome(likelihood, age)*
-		(1-math.Exp(-ahead/o.exploitDelay))
-}
-
-// slotPrice is the loss one slot is worth in the long run. A pair whose weight grows by g a day
-// is best upgraded every sqrt(2*price/g) days; the price is the one at which all pairs together
-// ask for as many slots a day as there are. Pairs that would wait longer than the planner looks
-// ahead are not upgraded at all.
-func (o *outlook) slotPrice(in *Input) float64 {
-	slots := (float64(in.PastSlots) + float64(in.Slots)) / float64(in.PastPlans+1)
-	hit := 0.0 // a version ages between two upgrades: take the mean of the first few releases
-	const aging = 5
-	for k := 0; k < aging; k++ {
-		hit += o.hit[k] / aging
-	}
-	var growth []float64
-	for d := range in.Deployments {
-		for _, r := range in.Deployments[d].Running {
-			growth = append(growth, float64(in.Deployments[d].Criticality)*
-				o.advisoryRate[r.Package]*hit*o.meanWeight)
-		}
-	}
-	low, high := 0.0, 1e12
-	for i := 0; i < 60; i++ {
-		price, wanted := (low+high)/2, 0.0
-		for _, g := range growth {
-			if every := math.Sqrt(2 * price / g); every < lookahead {
-				wanted += 1 / every
-			}
-		}
-		if wanted > slots {
-			low = price
-		} else {
-			high = price
-		}
-	}
-	return low
+// is still to be exploited with the given chance.
+func (o *outlook) expectedFactor(chance float64, ahead int) float64 {
+	return 1 + (exploitedFactor-1)*chance*o.soon[ahead]
 }

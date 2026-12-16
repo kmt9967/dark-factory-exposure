@@ -51,13 +51,13 @@ type future struct {
 // before it is overdue.
 func (o *outlook) curve(a *Advisory, today int64) []float32 {
 	c := make([]float32, lookahead)
-	age := float64(today - a.Published)
+	chance := o.stillToCome(float64(a.Likelihood), float64(today-a.Published))
 	for s := range c {
 		w := float64(a.Severity)
 		if a.Exploited >= 0 {
 			w *= exploitedFactor
-		} else if a.Likelihood > 0 {
-			w *= o.expectedFactor(float64(a.Likelihood), age, float64(s))
+		} else {
+			w *= o.expectedFactor(chance, s)
 		}
 		c[s] = float32(w)
 	}
@@ -156,7 +156,7 @@ func (o *outlook) arrivalWeight(p *pattern, from int, heavier float64) []float32
 	weight := make([]float32, lookahead)
 	due := from + int(daysToFix(int(p.severity)))
 	for s := from; s < lookahead; s++ {
-		w := heavier * p.severity * o.expectedFactor(p.likelihood, 0, float64(s-from))
+		w := heavier * p.severity * o.expectedFactor(p.likelihood/1000, s-from)
 		if s > due {
 			w *= overdueFactor
 		}

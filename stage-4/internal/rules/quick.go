@@ -60,6 +60,9 @@ func (d *Draft) wantedByWeight() []wanted {
 			releases := slab[from:len(slab):len(slab)]
 			heaviest := int64(0)
 			for _, o := range running.Open {
+				if o.AcceptedOn(in.Day) {
+					continue
+				}
 				or(releases, d.m.closing(pkg, o.Advisory))
 				a := &in.Packages[pkg].Advisories[o.Advisory]
 				heaviest = max(heaviest, int64(Weight(in.Deployments[i].Criticality, a, o.FixBy, in.Day)))

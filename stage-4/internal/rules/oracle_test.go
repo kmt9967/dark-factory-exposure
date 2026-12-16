@@ -11,7 +11,7 @@ import (
 // The tests in this file hold the package against the rules done the slow and obvious way,
 // every combination tried, on many small random deployments: chains and cycles of
 // requirements, missing and unknown packages, yanked releases, requirements broken before,
-// few slots, shared releases.
+// few slots, shared releases, accepted exposures and withdrawn advisories.
 
 func random(r *rand.Rand) *Input {
 	in := &Input{Day: 7, Slots: r.IntN(7)}
@@ -43,7 +43,8 @@ func random(r *rand.Rand) *Input {
 				inside[i] = i < below && r.IntN(8) != 0
 			}
 			pkg.Advisories = append(pkg.Advisories, Advisory{ID: fmt.Sprintf("a%d-%d", r.IntN(9), p*10+a),
-				Severity: []int{10, 50, 90}[r.IntN(3)], Exploited: []int64{-1, -1, 3}[r.IntN(3)], Inside: inside})
+				Severity: []int{10, 50, 90}[r.IntN(3)], Exploited: []int64{-1, -1, 3}[r.IntN(3)], Inside: inside,
+				Withdrawn: r.IntN(8) == 0})
 		}
 		in.Packages = append(in.Packages, pkg)
 	}
@@ -61,8 +62,10 @@ func random(r *rand.Rand) *Input {
 				running.Release = 0
 			}
 			for a, adv := range in.Packages[p].Advisories {
-				if adv.Inside[running.Release] {
-					running.Open = append(running.Open, Open{Advisory: a, FixBy: int64(5 + r.IntN(5))})
+				if adv.Inside[running.Release] && !adv.Withdrawn {
+					// Mostly never accepted; else until a day before, on or after the plan's.
+					until := []int64{-1, -1, -1, -1, -1, 6, 7, 9}[r.IntN(8)]
+					running.Open = append(running.Open, Open{Advisory: a, FixBy: int64(5 + r.IntN(5)), AcceptedUntil: until})
 				}
 			}
 			deployment.Running = append(deployment.Running, running)
@@ -179,8 +182,8 @@ type listed struct {
 	weight  int64
 }
 
-// exposures is the list the policy walks: the open exposures that no upgrade on the plan
-// covers, by weight, deployment and advisory.
+// exposures is the list the policy walks: the open exposures that are not accepted and that no
+// upgrade on the plan covers, by weight, deployment and advisory.
 func exposures(in *Input, plan []Upgrade) (all []listed) {
 	for d := range in.Deployments {
 		for _, r := range in.Deployments[d].Running {
@@ -188,6 +191,9 @@ func exposures(in *Input, plan []Upgrade) (all []listed) {
 				continue
 			}
 			for _, o := range r.Open {
+				if o.AcceptedUntil >= in.Day {
+					continue
+				}
 				a := &in.Packages[r.Package].Advisories[o.Advisory]
 				all = append(all, listed{d, r.Package, o.Advisory,
 					Weight(in.Deployments[d].Criticality, a, o.FixBy, in.Day)})
@@ -205,17 +211,22 @@ func closes(in *Input, e listed, u Upgrade) bool {
 	return u.Deployment == e.d && u.Package == e.p && !in.Packages[e.p].Advisories[e.a].Inside[u.Release]
 }
 
-func single(in *Input, plan []Upgrade) (Upgrade, bool) {
-	for _, e := range exposures(in, plan) {
+// single is the next upgrade by itself of the walk that has got to position at of the list, and
+// the position behind the exposure it closes.
+func single(in *Input, plan []Upgrade, at int) (Upgrade, int, bool) {
+	for i, e := range exposures(in, nil) {
+		if i < at || slices.ContainsFunc(plan, func(u Upgrade) bool { return u.Deployment == e.d && u.Package == e.p }) {
+			continue
+		}
 		running, _ := runningOf(in, e.d, e.p)
 		for r := running.Release + 1; r < len(in.Packages[e.p].Releases); r++ {
 			u := Upgrade{e.d, e.p, r}
 			if closes(in, e, u) && lawful(in, append(slices.Clone(plan), u)) {
-				return u, true
+				return u, i + 1, true
 			}
 		}
 	}
-	return Upgrade{}, false
+	return Upgrade{}, 0, false
 }
 
 // firstSets are the sets for the first exposure on the list that has any.
@@ -246,20 +257,23 @@ func same(a, b []Upgrade) bool {
 const trials = 20000
 
 func TestStartingFollowsThePolicyOfTheSpecification(t *testing.T) {
-	sets, larger := 0, 0
+	sets, larger, onward := 0, 0, 0
 	for seed := range uint64(trials) {
 		in := random(rand.New(rand.NewPCG(seed, 1)))
 		d := NewDraft(in)
 		w := newWalk(d)
 		var plan []Upgrade
+		at := 0 // where the walk has got to in the list
 		for {
-			var added []Upgrade
-			if u, ok := w.nextSingle(); ok {
-				added = []Upgrade{u}
-			} else {
-				added = w.nextSet()
+			added := step(w)
+			u, next, ok := single(in, plan, at)
+			if !ok { // the walk is at its end: the next one starts from the top
+				u, next, ok = single(in, plan, 0)
+			} else if first, _, _ := single(in, plan, 0); first != u {
+				onward++
 			}
-			if u, ok := single(in, plan); ok {
+			if ok {
+				at = next
 				if !same(added, []Upgrade{u}) {
 					t.Fatalf("seed %d after %v: added %v, the walk adds %v\n%+v", seed, plan, added, u, in)
 				}
@@ -271,6 +285,7 @@ func TestStartingFollowsThePolicyOfTheSpecification(t *testing.T) {
 						seed, plan, added, e, size, all, in)
 				}
 				sets++
+				at = 0
 				if size > 1 {
 					larger++
 				}
@@ -287,9 +302,22 @@ func TestStartingFollowsThePolicyOfTheSpecification(t *testing.T) {
 			t.Fatalf("seed %d: Starting gives %v, step by step %v", seed, got, plan)
 		}
 	}
-	t.Logf("%d sets added, %d of more than one upgrade", sets, larger)
-	if larger < 100 {
+	t.Logf("%d sets added, %d of more than one upgrade, %d upgrades before one higher up", sets, larger, onward)
+	if larger < 100 || onward < 10 {
 		t.Fatal("too few cases of the kind this test is for")
+	}
+}
+
+// step is what the walk adds next, as run takes it; nil when the policy stops.
+func step(w *walk) []Upgrade {
+	for {
+		if u, ok := w.nextSingle(); ok {
+			return []Upgrade{u}
+		}
+		if !w.walkAgain() {
+			w.cursor = candidate{}
+			return w.nextSet()
+		}
 	}
 }
 
@@ -304,11 +332,7 @@ func TestSetsAreExactlyTheSmallestOnes(t *testing.T) {
 		w := newWalk(d)
 		var plan []Upgrade
 		for stop := r.IntN(len(start) + 1); len(plan) < stop; {
-			u, ok := w.nextSingle()
-			added := []Upgrade{u}
-			if !ok {
-				added = w.nextSet()
-			}
+			added := step(w)
 			w.add(added)
 			plan = append(plan, added...)
 		}

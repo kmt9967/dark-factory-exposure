@@ -18,6 +18,10 @@ func Weight(criticality int, a *Advisory, fixBy, day int64) int64 {
 	return w
 }
 
+// AcceptedOn says whether the exposure is accepted on day: a plan of that day need not close
+// it, and nothing asks it to.
+func (o *Open) AcceptedOn(day int64) bool { return day <= o.AcceptedUntil }
+
 // OpenOn says whether the deployment may be upgraded on day: in one of its windows and not
 // frozen.
 func (d *Deployment) OpenOn(day int64) bool {

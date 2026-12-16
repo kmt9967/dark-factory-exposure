@@ -46,7 +46,7 @@ func (w *walk) refusing(i int, forSlots bool) {
 	m := w.d.m
 	union := make([]uint64, m.words(p.running.Package))
 	for _, o := range p.running.Open {
-		if o.Advisory != p.set.advisory {
+		if o.Advisory != p.set.advisory && !o.AcceptedOn(m.in.Day) {
 			or(union, m.closing(p.running.Package, o.Advisory))
 		}
 	}
@@ -86,7 +86,7 @@ func (w *walk) setFor(i int) candidate {
 	best := none
 	for k := range p.running.Open {
 		o := &p.running.Open[k]
-		if !intersect(choices, m.closing(pkg, o.Advisory)) ||
+		if o.AcceptedOn(m.in.Day) || !intersect(choices, m.closing(pkg, o.Advisory)) ||
 			slices.ContainsFunc(p.refused, func(r refusal) bool { return r.advisory == o.Advisory }) {
 			continue
 		}

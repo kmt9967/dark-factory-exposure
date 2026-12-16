@@ -6,18 +6,19 @@ import (
 	"slices"
 )
 
-// Starting is the starting policy of stage 3: the open exposures by weight, each closed by the
-// oldest release that closes it and that rule 3 allows to add by itself, walking the list again
-// after every addition; and when a walk adds nothing, one set of upgrades with the fewest
-// members for the first exposure that has one.
+// Starting is the starting policy: the open exposures that are not accepted, by weight, each
+// closed by the oldest release that closes it and that rule 3 allows to add by itself. A walk
+// goes to the end of the list, and the list is walked again when the walk added something. When
+// a walk adds nothing, one set of upgrades with the fewest members is added for the first
+// exposure that has one.
 func Starting(in *Input) []Upgrade {
 	d := NewDraft(in)
-	newWalk(d).run(false)
+	newWalk(d).run()
 	return d.upgrades
 }
 
-// walk goes through the exposures for the policy. It does not walk the list anew after every
-// addition: it keeps, for every pair of a deployment and a package, the first exposure the
+// walk goes through the exposures for the policy. It does not read the list from the top on
+// every walk: it keeps, for every pair of a deployment and a package, the next exposure the
 // policy could act on, in a queue, and looks again only at what an addition can have changed.
 type walk struct {
 	d     *Draft
@@ -30,6 +31,9 @@ type walk struct {
 	dirty  []int  // the deployments marked stale
 	refuse []int  // the pairs that have refusals
 	mask   []uint64
+
+	cursor candidate // where the walk has got to: the exposure it last closed
+	later  []int     // pairs with something to close above the cursor, for the next walk
 }
 
 // pair is a package that a deployment open today runs.
@@ -39,6 +43,7 @@ type pair struct {
 	top         int32 // the index into Open of its heaviest exposure, or -1
 	single, set candidate
 	ideal       bool // single is the best the pair could ever be offered
+	waiting     bool // the pair is on the walk's later list
 	refused     []refusal
 	barren      refusal // set when no set closes any of its exposures
 }
@@ -105,6 +110,9 @@ func newWalk(d *Draft) *walk {
 		criticality, heaviest := in.Deployments[p.deployment].Criticality, int64(-1)
 		for k := range p.running.Open {
 			o := &p.running.Open[k]
+			if o.AcceptedOn(in.Day) {
+				continue
+			}
 			a := &advisories[o.Advisory]
 			weight := Weight(criticality, a, o.FixBy, in.Day)
 			if weight > heaviest || weight == heaviest && a.ID < advisories[p.running.Open[p.top].Advisory].ID {
@@ -126,20 +134,48 @@ func (w *walk) mark(deployment int) {
 	}
 }
 
-// run goes on with the plan as the policy does. With untilFull it stops at the last slot, which
-// is all that rule 4 asks for.
-func (w *walk) run(untilFull bool) {
+// run carries the policy to its end.
+func (w *walk) run() {
 	var one [1]Upgrade
-	for !(untilFull && w.d.Free() <= 0) {
+	for {
 		if u, ok := w.nextSingle(); ok {
 			one[0] = u
 			w.add(one[:])
+		} else if w.walkAgain() {
+			continue
 		} else if set := w.nextSet(); set != nil {
+			w.cursor = candidate{} // a set is followed by a walk from the top
 			w.add(set)
 		} else {
 			return
 		}
 	}
+}
+
+// walkAgain starts the next walk, at the end of one, and tells whether it has anything to do.
+// Every other pair is as it was when the last walk passed it, with nothing to close.
+func (w *walk) walkAgain() bool {
+	w.cursor = candidate{}
+	for _, i := range w.later {
+		w.pairs[i].waiting = false
+		w.again(i)
+	}
+	w.later = w.later[:0]
+	_, ok := w.single.head()
+	return ok
+}
+
+// passed tells whether this walk is beyond the candidate already, and then keeps the pair for
+// the next one.
+func (w *walk) passed(i int, c *candidate) bool {
+	if w.cursor.before(c) {
+		return false
+	}
+	if p := &w.pairs[i]; !p.waiting {
+		p.waiting = true
+		w.later = append(w.later, i)
+	}
+	return true
 }
 
 // add puts the set on the plan and looks again at what that can have changed: the packages of
@@ -236,6 +272,7 @@ func (w *walk) nextSingle() (Upgrade, bool) {
 		return Upgrade{}, false
 	}
 	p := &w.pairs[i]
+	w.cursor = p.single
 	return Upgrade{p.deployment, p.running.Package, p.single.release}, true
 }
 
@@ -298,8 +335,8 @@ func (w *walk) movableAtStart() func(pair int) []uint64 {
 	}
 }
 
-// look finds the heaviest exposure of the pair that one upgrade closes, and the oldest release
-// that does.
+// look finds the heaviest exposure of the pair, of those the walk has not passed, that one
+// upgrade closes, and the oldest release that does.
 func (w *walk) look(i int) {
 	p := &w.pairs[i]
 	if p.top < 0 || w.d.planned[p.deployment*len(w.d.m.in.Packages)+p.running.Package] != 0 {
@@ -321,19 +358,24 @@ func (w *walk) choose(i int, mask []uint64) {
 	top := &p.running.Open[p.top]
 	closing := m.closing(pkg, top.Advisory)
 	if release := first(mask, closing); release >= 0 {
-		p.single = w.offer(p, top)
-		p.single.release = release
-		// The oldest there is: whatever else becomes possible will not be preferred.
-		p.ideal = release == w.oldest(pkg, closing, p.running.Release+1)
-		return
+		if c := w.offer(p, top); !w.passed(i, &c) {
+			c.release = release
+			p.single = c
+			// The oldest there is: whatever else becomes possible will not be preferred.
+			p.ideal = release == w.oldest(pkg, closing, p.running.Release+1)
+			return
+		}
 	}
 	for k := range p.running.Open {
 		o := &p.running.Open[k]
+		if o.AcceptedOn(m.in.Day) {
+			continue
+		}
 		release := first(mask, m.closing(pkg, o.Advisory))
 		if release < 0 {
 			continue
 		}
-		if c := w.offer(p, o); p.single.advisory < 0 || c.before(&p.single) {
+		if c := w.offer(p, o); !w.passed(i, &c) && (p.single.advisory < 0 || c.before(&p.single)) {
 			c.release = release
 			p.single = c
 		}

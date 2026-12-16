@@ -96,13 +96,16 @@ func (mem *Memory) planKey(in *Input) [sha256.Size]byte {
 			b = binary.LittleEndian.AppendUint16(b, uint16(len(r.Open)))
 			advisories := in.Packages[r.Package].Advisories
 			for _, o := range r.Open {
-				// The day only tells whether an exposure is exploited and overdue by now.
+				// The day only tells whether an exposure is exploited, overdue and accepted by now.
 				flags := byte(0)
 				if a := &advisories[o.Advisory]; a.Exploited >= 0 && a.Exploited <= in.Day {
 					flags = 1
 				}
 				if in.Day > o.FixBy {
 					flags |= 2
+				}
+				if o.AcceptedOn(in.Day) {
+					flags |= 4
 				}
 				b = append(b, byte(o.Advisory), byte(o.Advisory>>8), flags)
 			}

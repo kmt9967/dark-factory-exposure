@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -29,11 +30,13 @@ func TestLimits(t *testing.T) {
 		t.Run("one package for all, "+string(e), func(t *testing.T) { onePackageForAll(t, e) })
 	}
 	t.Run("same packages for all", func(t *testing.T) { samePackagesForAll(t) })
+	t.Run("all exposures come and go", func(t *testing.T) { comeAndGo(t) })
 }
 
 const (
 	fullDeployments, fullPackages, fullReleases = 300, 100, 3000
 	fullAdvisories, fullRunning, fullDays       = 600, 30, 180
+	fullRequires                                = 10 // of one release
 )
 
 // clock collects how long each kind of operation took.
@@ -90,6 +93,20 @@ func (c *clock) planAndSplit(g *rig, day int) {
 	c.add("  of that all but the planner", total-planning)
 }
 
+// partsOfAPlan times what a plan is made of, with the planner as it is when others wait and when
+// nobody does.
+func (c *clock) partsOfAPlan(g *rig, day int64) {
+	var in *rules.Input
+	c.time("input", time.Second, func() { in = g.s.state.plannerInput(day, 1000) })
+	c.time("check that builds the whole plan", time.Second, func() { rules.Settle(in, nil) })
+	for _, way := range []string{"quick", "full"} {
+		in.Quick = way == "quick"
+		var plan []rules.Upgrade
+		c.time("planner, "+way, time.Second, func() { plan = g.s.plan(in) })
+		c.time("  its check", time.Second, func() { rules.Settle(in, plan) })
+	}
+}
+
 func memory() string {
 	var m runtime.MemStats
 	runtime.GC()
@@ -142,6 +159,42 @@ func longVersion(e version.Ecosystem, n int, scanned bool) string {
 
 var ecosystems = []version.Ecosystem{version.Plain, version.Wren, version.Heron, version.Crane}
 
+// releaseRequiringAll publishes a version of the package number p that requires 10 of the others
+// in its ecosystem, which are the ones a multiple of step away.
+func (g *rig) releaseRequiringAll(e version.Ecosystem, p, step, packages, day int, text string, low, high string) {
+	requires := make([]string, fullRequires)
+	for i := range requires {
+		requires[i] = fmt.Sprintf(`{"package":%q,"range":{"introduced":%q,"fixed":%q}}`,
+			longName((p+step*(i+1))%packages), low, high)
+	}
+	g.want(g.post(feedToken, "releases", "", fmt.Sprintf(
+		`{"ecosystem":%q,"package":%q,"version":%q,"day":%d,"requires":[%s]}`,
+		e, longName(p), text, day, strings.Join(requires, ","))), 201, "")
+}
+
+// readThePast times every kind of read of earlier days, alone and 50 at once.
+func (c *clock) readThePast(g *rig, highest int64) {
+	const alone = 100 * time.Millisecond
+	c.t.Helper()
+	reads := map[string]func(day int64) wire.Response{
+		"summary as of a day": func(day int64) wire.Response { return g.s.Summary(opsToken, &day, "") },
+		"500 exposures as of a day": func(day int64) wire.Response {
+			return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AsOf: &day})
+		},
+		"one ecosystem's as of a day": func(day int64) wire.Response {
+			return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AsOf: &day, Ecosystem: version.Heron})
+		},
+		"a deployment as of a day": func(day int64) wire.Response { return g.s.Deployment(opsToken, "d123", &day, "") },
+		"500 exposures of now":     func(int64) wire.Response { return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) },
+	}
+	for _, name := range slices.Sorted(maps.Keys(reads)) {
+		for i := range int64(20) {
+			c.time(name, alone, func() { g.want(reads[name](highest*i/19), 200, "") })
+		}
+		together(c, "  50 at once", func(i int) wire.Response { return reads[name](int64(i) * 7 % (highest + 1)) })
+	}
+}
+
 // fullQuarter has every deployment scanned every day with 30 packages, 54,000 scans in all.
 func fullQuarter(t *testing.T) {
 	c := &clock{t: t}
@@ -156,7 +209,12 @@ func fullQuarter(t *testing.T) {
 	for day := range fullDays {
 		for ; released < fullReleases*(day+60)/(fullDays+59); released++ {
 			p, r := released%fullPackages, released/fullPackages
-			c.time("POST /releases", time.Second, func() { g.releaseIn(string(ecosystem(p)), longName(p), day, text(p, r)) })
+			c.time("POST /releases", time.Second, func() {
+				g.releaseRequiringAll(ecosystem(p), p, len(ecosystems), fullPackages, day, text(p, r), text(p, 0), text(p, r+2))
+			})
+			if day%20 == 0 {
+				c.time("planner input after a release", time.Second, func() { g.s.state.plannerInput(int64(day), 1000) })
+			}
 		}
 		newest := released/fullPackages - 1
 		for i := fullAdvisories * day / fullDays; i < fullAdvisories*(day+1)/fullDays; i++ {
@@ -187,6 +245,7 @@ func fullQuarter(t *testing.T) {
 	}
 	summary := g.s.Summary(opsToken, nil, "")
 	t.Logf("state: %s; memory: %s", summary.Body, memory())
+	c.readThePast(g, fullDays-1)
 
 	var doc []byte
 	c.time("export", time.Second, func() { doc, _ = g.s.Export() })
@@ -293,15 +352,7 @@ func onePackageForAll(t *testing.T, e version.Ecosystem) {
 			g.s.state.packages[0].forPlanner = nil
 			g.s.state.plannerInput(int64(day), 1000)
 		})
-		var in *rules.Input
-		c.time("input", time.Second, func() { in = g.s.state.plannerInput(int64(day), 1000) })
-		lawful := g.s.plan(in)
-		c.time("check that finds nothing to repair", time.Second, func() { rules.Settle(in, lawful) })
-		c.time("check that builds the whole plan", time.Second, func() { rules.Settle(in, nil) })
-		in.Quick = true
-		c.time("planner, quick", time.Second, func() { g.s.plan(in) })
-		in.Quick = false
-		c.time("planner, full", time.Second, func() { g.s.plan(in) })
+		c.partsOfAPlan(g, int64(day))
 		c.planAndSplit(g, day)
 		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken, nil, "") })
 		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
@@ -359,11 +410,14 @@ func samePackagesForAll(t *testing.T) {
 	g.open()
 	defer func() { g.s.Close() }()
 	g.reset(fullFleet())
-	ecosystem := func(p int) version.Ecosystem { return ecosystems[p%len(ecosystems)] }
+	two := []version.Ecosystem{version.Wren, version.Crane} // so that each has 10 others to require
+	ecosystem := func(p int) version.Ecosystem { return two[p%len(two)] }
 	const perPackage = fullReleases / fullRunning
 	for p := range fullRunning {
+		e := ecosystem(p)
 		for n := range perPackage {
-			g.releaseIn(string(ecosystem(p)), longName(p), 0, longVersion(ecosystem(p), n, false))
+			g.releaseRequiringAll(e, p, len(two), fullRunning, 0, longVersion(e, n, false),
+				longVersion(e, n/2, false), longVersion(e, n+50, false))
 		}
 	}
 	for d := range fullDeployments {
@@ -381,9 +435,47 @@ func samePackagesForAll(t *testing.T) {
 	}
 	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, nil, "").Body, memory())
 	for day := 1; day <= 10; day++ {
+		c.partsOfAPlan(g, int64(day))
 		c.planAndSplit(g, day)
 	}
 	burstOfPlans(c, g, 100)
 	t.Logf("memory: %s", memory())
+	c.print()
+}
+
+// comeAndGo is the longest past: each of the 54,000 scans closes and opens half of the 600
+// exposures that a deployment can have.
+func comeAndGo(t *testing.T) {
+	c := &clock{t: t}
+	g := &rig{t: t, dir: t.TempDir()}
+	g.open()
+	defer func() { g.s.Close() }()
+	g.reset(fullFleet())
+	g.releaseIn("heron", longName(0), 0, "1", "2", "3")
+	for i := range fullAdvisories {
+		ranges := `{"introduced":null,"fixed":"2"}`
+		if i%2 == 1 {
+			ranges = `{"introduced":"2","fixed":"3"}`
+		}
+		g.adviseIn("heron", fmt.Sprintf("ADV-%04d", i), longName(0), ranges, i%101, 0)
+	}
+	for day := range fullDays {
+		for d := range fullDeployments {
+			c.time("POST scans", time.Second, func() {
+				g.scanAll(fmt.Sprintf("d%03d", d), day, fmt.Sprintf("heron %s 0!%d.0.0.0.0", longName(0), 1+day%2))
+			})
+		}
+	}
+	summary := g.s.Summary(opsToken, nil, "")
+	t.Logf("state: %s; memory: %s", summary.Body, memory())
+	c.readThePast(g, fullDays-1)
+	doc, err := g.s.Export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.time("import", 10*time.Second, func() { g.importDocument(doc) })
+	c.time("restart", 20*time.Second, g.restart)
+	g.body(g.s.Summary(opsToken, nil, ""), 200, string(summary.Body))
+	t.Logf("memory after a restart: %s", memory())
 	c.print()
 }

@@ -143,7 +143,7 @@ type ExposureQuery struct {
 	DeploymentID    string            // "" for every deployment the caller may see
 	Ecosystem       version.Ecosystem // "" for every ecosystem
 	Limit           int               // 1 to 500
-	AfterDeployment string // "" when there is no after
+	AfterDeployment string            // "" when there is no after
 	AfterAdvisory   string
 	Problem         string
 }

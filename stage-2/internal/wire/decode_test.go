@@ -17,6 +17,15 @@ const (
 	goodPlan     = `{"day":7,"slots":12}`
 )
 
+func plain(t *testing.T, text string) version.V {
+	t.Helper()
+	v, err := version.Parse(version.Plain, text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
 // with replaces old by new in a good body, and fails the test if old is not in it.
 func with(t *testing.T, body, old, new string) string {
 	t.Helper()
@@ -154,8 +163,8 @@ func TestDecodedValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	from, to := version.V{Major: 1}, version.V{Major: 1, Minor: 2}
-	want := Advisory{ID: "A1", Package: "libz", Ranges: []version.Range{{Introduced: &from, Fixed: &to}},
+	from, to := plain(t, "1.0.0"), plain(t, "1.2.0")
+	want := Advisory{ID: "A1", Ecosystem: version.Plain, Package: "libz", Ranges: []version.Range{{Introduced: &from, Fixed: &to}},
 		Severity: 75, Likelihood: 120, Day: 3}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %#v", got)

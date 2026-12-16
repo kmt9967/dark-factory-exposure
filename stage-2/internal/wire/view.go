@@ -24,9 +24,9 @@ func (l List[T]) MarshalJSON() ([]byte, error) {
 // ReleaseView is one release: {"release": ...}.
 type ReleaseView struct {
 	Ecosystem version.Ecosystem `json:"ecosystem"`
-	Package string `json:"package"`
-	Version string `json:"version"`
-	Day     int64  `json:"day"`
+	Package   string            `json:"package"`
+	Version   string            `json:"version"`
+	Day       int64             `json:"day"`
 }
 
 // ReleaseBody answers POST /releases.
@@ -59,14 +59,14 @@ func bound(v *version.V) *string {
 
 // AdvisoryView is an advisory as shown to feed and ops.
 type AdvisoryView struct {
-	ID           string          `json:"advisory_id"`
-	Ecosystem version.Ecosystem `json:"ecosystem"`
-	Package      string          `json:"package"`
-	Ranges       List[RangeView] `json:"ranges"`
-	Severity     int             `json:"severity"`
-	Likelihood   int             `json:"likelihood"`
-	PublishedDay int64           `json:"published_day"`
-	ExploitedDay *int64          `json:"exploited_day"`
+	ID           string            `json:"advisory_id"`
+	Ecosystem    version.Ecosystem `json:"ecosystem"`
+	Package      string            `json:"package"`
+	Ranges       List[RangeView]   `json:"ranges"`
+	Severity     int               `json:"severity"`
+	Likelihood   int               `json:"likelihood"`
+	PublishedDay int64             `json:"published_day"`
+	ExploitedDay *int64            `json:"exploited_day"`
 }
 
 // AdvisoryBody answers the advisory endpoints.
@@ -77,8 +77,8 @@ type AdvisoryBody struct {
 // RunningView is one package a deployment runs.
 type RunningView struct {
 	Ecosystem version.Ecosystem `json:"ecosystem"`
-	Package string `json:"package"`
-	Version string `json:"version"`
+	Package   string            `json:"package"`
+	Version   string            `json:"version"`
 }
 
 // DeploymentView is a deployment's record. Packages must be in package order.
@@ -110,10 +110,10 @@ type TokenBody struct {
 
 // UpgradeView is one upgrade of a plan.
 type UpgradeView struct {
-	DeploymentID string `json:"deployment_id"`
-	Ecosystem version.Ecosystem `json:"ecosystem"`
-	Package      string `json:"package"`
-	Version      string `json:"version"`
+	DeploymentID string            `json:"deployment_id"`
+	Ecosystem    version.Ecosystem `json:"ecosystem"`
+	Package      string            `json:"package"`
+	Version      string            `json:"version"`
 }
 
 // PlanView is the plan of one day.
@@ -130,15 +130,15 @@ type PlanBody struct {
 
 // ExposureView is one open exposure.
 type ExposureView struct {
-	DeploymentID string `json:"deployment_id"`
-	AdvisoryID   string `json:"advisory_id"`
-	Ecosystem version.Ecosystem `json:"ecosystem"`
-	Package      string `json:"package"`
-	Version      string `json:"version"`
-	OpenedDay    int64  `json:"opened_day"`
-	FixBy        int64  `json:"fix_by"`
-	Exploited    bool   `json:"exploited"`
-	Overdue      bool   `json:"overdue"`
+	DeploymentID string            `json:"deployment_id"`
+	AdvisoryID   string            `json:"advisory_id"`
+	Ecosystem    version.Ecosystem `json:"ecosystem"`
+	Package      string            `json:"package"`
+	Version      string            `json:"version"`
+	OpenedDay    int64             `json:"opened_day"`
+	FixBy        int64             `json:"fix_by"`
+	Exploited    bool              `json:"exploited"`
+	Overdue      bool              `json:"overdue"`
 }
 
 // ExposuresBody answers GET /exposures.

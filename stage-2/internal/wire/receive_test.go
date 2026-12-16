@@ -3,6 +3,8 @@ package wire
 import (
 	"strings"
 	"testing"
+
+	"exposure/internal/version"
 )
 
 func request(path, key, body string) Request {
@@ -53,11 +55,13 @@ func TestNewRequestProblems(t *testing.T) {
 
 func TestViews(t *testing.T) {
 	for want, got := range map[string]Response{
-		`{"exposures":[],"has_more":false}`:                          JSON(200, ExposuresBody{}),
-		`{"plan":{"day":1,"slots":0,"upgrades":[]}}`:                 JSON(201, PlanBody{PlanView{Day: 1}}),
-		`{"token":{"role":"feed","day":0}}`:                          JSON(200, TokenBody{TokenView{Role: "feed"}}),
-		`{"token":{"team_id":"t1","day":12}}`:                        JSON(200, TokenBody{TokenView{TeamID: "t1", Day: 12}}),
-		`{"error":{"code":"not_found","message":"no <such> thing"}}`: Error(404, CodeNotFound, "no <such> thing"),
+		`{"exposures":[],"has_more":false}`:                                     JSON(200, ExposuresBody{}),
+		`{"plan":{"day":1,"slots":0,"upgrades":[]}}`:                            JSON(201, PlanBody{PlanView{Day: 1}}),
+		`{"yank":{"ecosystem":"wren","package":"p","version":"1.0.0","day":2}}`: JSON(200, YankBody{YankView{Ecosystem: version.Wren, Package: "p", Version: "1.0.0", Day: 2}}),
+		`{"freeze":{"deployment_id":"d1","from":1,"until":3,"day":0}}`:          JSON(201, FreezeBody{FreezeView{DeploymentID: "d1", From: 1, Until: 3}}),
+		`{"token":{"role":"feed","day":0}}`:                                     JSON(200, TokenBody{TokenView{Role: "feed"}}),
+		`{"token":{"team_id":"t1","day":12}}`:                                   JSON(200, TokenBody{TokenView{TeamID: "t1", Day: 12}}),
+		`{"error":{"code":"not_found","message":"no <such> thing"}}`:            Error(404, CodeNotFound, "no <such> thing"),
 		`{"deployment":{"deployment_id":"d1","team_id":"t1","criticality":3,"windows":[0],"packages":[],"last_scan_day":null}}`: JSON(200, DeploymentBody{DeploymentView{ID: "d1", TeamID: "t1", Criticality: 3, Windows: []int{0}}}),
 	} {
 		if string(got.Body) != want {

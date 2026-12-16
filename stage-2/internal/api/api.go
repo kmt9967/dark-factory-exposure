@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"exposure/internal/dashboard"
 	"exposure/internal/wire"
 )
 
@@ -72,6 +73,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 {
 		readWithin(w, s.bodyTimeout)
 	}
+	if servedDashboard(w, r) {
+		return
+	}
 	write(w, s.route(w, r))
 }
 
@@ -85,6 +89,20 @@ func write(w http.ResponseWriter, res wire.Response) {
 	w.WriteHeader(res.Status)
 	// A failed write means the client has gone; there is nobody left to tell.
 	_, _ = w.Write(res.Body)
+}
+
+// servedDashboard answers GET /dashboard and its files, the only answers that are not JSON.
+// The page needs no token: it holds no data until its user gives one.
+func servedDashboard(w http.ResponseWriter, r *http.Request) bool {
+	path, ok := segments(r.URL)
+	if r.Method != http.MethodGet || !ok || len(path) > 2 || path[0] != "dashboard" {
+		return false
+	}
+	name := ""
+	if len(path) == 2 {
+		name = path[1]
+	}
+	return dashboard.Serve(w, name)
 }
 
 func (s *Server) route(w http.ResponseWriter, r *http.Request) wire.Response {

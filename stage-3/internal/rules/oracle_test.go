@@ -28,7 +28,7 @@ func random(r *rand.Rand) *Input {
 					} else if r.IntN(2) == 0 {
 						to = from + 1
 					}
-					release.Requires = append(release.Requires, Requirement{q, from, to})
+					release.Requires = append(release.Requires, Requirement{Package: q, From: from, To: to})
 				}
 			}
 			if r.IntN(25) == 0 {

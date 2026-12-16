@@ -37,7 +37,10 @@ type Release struct {
 // Requirement is one package that a release works only with in some versions. It holds on a
 // deployment that runs Packages[Package] at a release index in [From, To). Package is -1 when
 // no such package is known; the requirement then never holds.
-type Requirement struct{ Package, From, To int }
+type Requirement struct {
+	Package, From, To int
+	Capped            bool // the range has an upper end, so releases still to come may fall outside it
+}
 
 // Span is a range of days, both ends included.
 type Span struct{ From, Until int64 }

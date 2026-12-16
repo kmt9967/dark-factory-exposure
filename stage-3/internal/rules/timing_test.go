@@ -23,39 +23,39 @@ var shapes = []shape{
 	{"none", 30, true, false, nil},
 	// Any version from an old one on will do: nearly every exposure closes by itself.
 	{"loose", 30, true, false, func(rnd *rand.Rand, p, i, r, n int) Requirement {
-		return Requirement{(p + 1 + i) % 30, rnd.IntN(3), n}
+		return Requirement{Package: (p + 1 + i) % 30, From: rnd.IntN(3), To: n}
 	}},
 	{"loose-plain", 30, false, false, func(rnd *rand.Rand, p, i, r, n int) Requirement {
-		return Requirement{(p + 1 + i) % 30, rnd.IntN(3), n}
+		return Requirement{Package: (p + 1 + i) % 30, From: rnd.IntN(3), To: n}
 	}},
 	// Spread over 100 packages, of which a release asks for ten at random.
 	{"spread", 100, true, false, func(rnd *rand.Rand, p, i, r, n int) Requirement {
-		return Requirement{(p + 1 + i*7) % 30, 0, n}
+		return Requirement{Package: (p + 1 + i*7) % 30, From: 0, To: n}
 	}},
 	// A release needs the next packages to be at least as new: chains, and a cycle round.
 	{"chain", 30, true, false, func(rnd *rand.Rand, p, i, r, n int) Requirement {
-		return Requirement{(p + 1 + i) % 30, max(r-5, 0), n}
+		return Requirement{Package: (p + 1 + i) % 30, From: max(r-5, 0), To: n}
 	}},
 	// A release needs the next package at exactly its own version, or the next but some at
 	// no more than a little newer: only all thirty can move, together.
 	{"lockstep", 30, true, true, func(rnd *rand.Rand, p, i, r, n int) Requirement {
 		if i == 0 {
-			return Requirement{(p + 1) % 30, r, r + 1}
+			return Requirement{Package: (p + 1) % 30, From: r, To: r + 1}
 		}
-		return Requirement{(p + 1 + i) % 30, max(r-20, 0), r + 20}
+		return Requirement{Package: (p + 1 + i) % 30, From: max(r-20, 0), To: r + 20}
 	}},
 	{"lockstep-plain", 30, false, false, func(rnd *rand.Rand, p, i, r, n int) Requirement {
 		if i == 0 {
-			return Requirement{(p + 1) % 30, r, r + 1}
+			return Requirement{Package: (p + 1) % 30, From: r, To: r + 1}
 		}
-		return Requirement{(p + 1 + i) % 30, max(r-20, 0), r + 20}
+		return Requirement{Package: (p + 1 + i) % 30, From: max(r-20, 0), To: r + 20}
 	}},
 	// Nothing fits: every release asks for more than there is of some package.
 	{"stuck", 30, true, false, func(rnd *rand.Rand, p, i, r, n int) Requirement {
 		if i == 9 && r > 3 {
-			return Requirement{(p + 1 + i) % 30, n, n + 1}
+			return Requirement{Package: (p + 1 + i) % 30, From: n, To: n + 1}
 		}
-		return Requirement{(p + 1 + i) % 30, 0, n}
+		return Requirement{Package: (p + 1 + i) % 30, From: 0, To: n}
 	}},
 }
 

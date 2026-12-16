@@ -10,8 +10,8 @@ import (
 
 // Quick is a plan that keeps rules 3 and 4 and costs little, for when plans are waiting. It
 // goes through the packages by the weight of their heaviest exposure, first adding single
-// upgrades and then, while slots are free, sets. It does not follow the starting policy: the
-// sets need not be the smallest.
+// upgrades and then, while slots are free, sets; and then what takes no further slot. It does
+// not follow the starting policy: the sets need not be the smallest.
 func Quick(in *Input) []Upgrade {
 	var key [sha256.Size]byte
 	mem := in.Memory
@@ -24,7 +24,7 @@ func Quick(in *Input) []Upgrade {
 		}
 	}
 	d := NewDraft(in)
-	d.fill()
+	d.join(d.fill())
 	plan := append([]Upgrade{}, d.upgrades...)
 	if mem != nil {
 		mem.keep(key, plan)
@@ -92,14 +92,50 @@ func (d *Draft) wantedByWeight() []wanted {
 	return sorted
 }
 
-// fill adds to the plan until the slots are taken or no set closes another exposure.
-func (d *Draft) fill() {
-	if d.Free() <= 0 {
-		return
+// join adds, to a plan with no slot free, what takes none and closes an exposure that is not
+// accepted: a release of a shared package that is on the plan already, for further
+// deployments, and sets all of whose releases are. Rule 4 asks for none of it.
+func (d *Draft) join(w *walk, all []wanted) {
+	if d.Free() > 0 {
+		return // fill has added everything that fits, free or not
 	}
 	n := len(d.m.in.Packages)
+	var onPlan []uint64 // the wanted releases that are on the plan already
+	for added := true; added; {
+		added = false
+		for i := range all {
+			p := &all[i]
+			deployment, pkg := int(p.order&math.MaxUint32), p.running.Package
+			// A release nothing has a slot for would take one. Most pairs end here.
+			t := d.taken[pkg]
+			if t == nil || !intersect(t, p.releases) || d.planned[deployment*n+pkg] != 0 {
+				continue
+			}
+			onPlan = append(onPlan[:0], p.releases...)
+			and(onPlan, t)
+			if set, _ := d.some(w, deployment, pkg, onPlan); set != nil {
+				d.Add(set)
+				added = true // it may let a linked package of the deployment move
+			}
+		}
+	}
+}
+
+// fill adds to the plan until the slots are taken or no set closes another exposure. It
+// returns what it walked through, for join.
+func (d *Draft) fill() (*walk, []wanted) {
 	w := &walk{d: d}
+	if d.Free() <= 0 {
+		return w, nil // with no slot to fill nothing is on the plan to join either
+	}
 	all := d.wantedByWeight()
+	d.fillSlots(w, all)
+	return w, all
+}
+
+// fillSlots is fill's two rounds: single upgrades, then sets while slots are free.
+func (d *Draft) fillSlots(w *walk, all []wanted) {
+	n := len(d.m.in.Packages)
 	var one [1]Upgrade
 	for _, p := range all {
 		if d.Free() <= 0 {

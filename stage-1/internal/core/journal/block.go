@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"io"
 )
 
 // blockSize is how many bytes of records make a block: enough to compress well, and little
@@ -47,10 +46,12 @@ func compress(content []byte) Block {
 // Records passes every record of the block to each, in order. A record is only valid during the
 // call.
 func (b Block) Records(each func(record []byte) error) error {
-	content, err := io.ReadAll(flate.NewReader(bytes.NewReader(b.data)))
-	if err != nil {
+	var all bytes.Buffer
+	all.Grow(blockSize + blockSize/4) // enough for most blocks
+	if _, err := all.ReadFrom(flate.NewReader(bytes.NewReader(b.data))); err != nil {
 		return errBlock
 	}
+	content := all.Bytes()
 	for len(content) > 0 {
 		if len(content) < 4 {
 			return errBlock

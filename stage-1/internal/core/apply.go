@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 )
 
 // apply makes a record part of the state. It is the only way the state changes, for a request
@@ -115,7 +114,8 @@ func (s *state) applyRelease(e *releaseEvent) error {
 	if released {
 		return fmt.Errorf("%s %s is released twice", e.Package, e.Version)
 	}
-	p.releases = slices.Insert(p.releases, at, release{e.Version, e.Day})
+	p.releases = slices.Insert(p.releases, at, release{e.Version, e.Day, len(s.released)})
+	s.released = append(s.released, running{p, e.Version})
 	return nil
 }
 
@@ -155,19 +155,15 @@ func (s *state) applyScan(e *scanEvent) error {
 	if d == nil {
 		return fmt.Errorf("unknown deployment %q", e.Deployment)
 	}
-	runs := make([]running, len(e.Packages))
-	for i, entry := range e.Packages {
-		p := s.packages[entry.Package]
-		if p == nil {
-			return fmt.Errorf("unknown package %q", entry.Package)
+	runs := make([]running, len(e.Releases))
+	for i, number := range e.Releases {
+		if number < 0 || number >= len(s.released) {
+			return fmt.Errorf("unknown release %d", number)
 		}
-		if _, released := p.findRelease(entry.Version); !released {
-			return fmt.Errorf("%s %s is not released", entry.Package, entry.Version)
-		}
-		if i > 0 && strings.Compare(e.Packages[i-1].Package, entry.Package) >= 0 {
+		runs[i] = s.released[number]
+		if i > 0 && runs[i-1].pkg.name >= runs[i].pkg.name {
 			return fmt.Errorf("the packages of a scan are not in order")
 		}
-		runs[i] = running{p, entry.Version}
 	}
 	d.rescan(runs, e.Day)
 	return nil

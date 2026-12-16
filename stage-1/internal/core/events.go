@@ -61,15 +61,13 @@ type exploitedEvent struct {
 	Day      int64  `json:"day"`
 }
 
+// scanEvent names each package and version by the number of its release: 0 for the first release
+// after the reset, 1 for the second. Scans are nearly all of a journal, and with names they made
+// a start and an import several times slower.
 type scanEvent struct {
-	Deployment string         `json:"deployment"`
-	Day        int64          `json:"day"`
-	Packages   []runningEntry `json:"packages"` // in package order
-}
-
-type runningEntry struct {
-	Package string    `json:"package"`
-	Version version.V `json:"version"`
+	Deployment string `json:"deployment"`
+	Day        int64  `json:"day"`
+	Releases   []int  `json:"releases"` // in package order
 }
 
 type changeEvent struct {

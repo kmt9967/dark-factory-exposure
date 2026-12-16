@@ -157,26 +157,29 @@ func (s *state) recordScan(id string, b wire.Scan) (*event, wire.Response, *refu
 	if no := s.onTime(b.Day); no != nil {
 		return nil, wire.Response{}, no
 	}
-	runs := make([]runningEntry, len(b.Packages))
-	for i, entry := range b.Packages {
-		released := false
-		if p := s.packages[entry.Package]; p != nil {
-			_, released = p.findRelease(entry.Version)
+	packages := slices.Clone(b.Packages)
+	slices.SortFunc(packages, func(a, b wire.PackageVersion) int {
+		return strings.Compare(a.Package, b.Package)
+	})
+	releases := make([]int, len(packages))
+	views := make([]wire.RunningView, len(packages))
+	for i, entry := range packages {
+		p := s.packages[entry.Package]
+		if p == nil {
+			return nil, wire.Response{}, unknownRelease(entry.Package, entry.Version)
 		}
+		at, released := p.findRelease(entry.Version)
 		if !released {
 			return nil, wire.Response{}, unknownRelease(entry.Package, entry.Version)
 		}
-		runs[i] = runningEntry{Package: entry.Package, Version: entry.Version}
+		releases[i] = p.releases[at].number
+		views[i] = wire.RunningView{Package: entry.Package, Version: entry.Version.String()}
 	}
-	slices.SortFunc(runs, func(a, b runningEntry) int { return strings.Compare(a.Package, b.Package) })
 
 	view := s.deployment(id).view()
 	view.LastScanDay = &b.Day
-	view.Packages = make([]wire.RunningView, len(runs))
-	for i, r := range runs {
-		view.Packages[i] = wire.RunningView{Package: r.Package, Version: r.Version.String()}
-	}
-	return &event{Scan: &scanEvent{Deployment: id, Day: b.Day, Packages: runs}},
+	view.Packages = views
+	return &event{Scan: &scanEvent{Deployment: id, Day: b.Day, Releases: releases}},
 		wire.JSON(200, wire.DeploymentBody{Deployment: view}), nil
 }
 

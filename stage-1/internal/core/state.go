@@ -20,7 +20,8 @@ type state struct {
 	teams       map[string]struct{}
 	deployments []*deployment // in id order
 	packages    map[string]*pkg
-	packageList []*pkg // in order of first mention: pkg.index points here
+	packageList []*pkg    // in order of first mention: pkg.index points here
+	released    []running // every release in the order it was accepted: release.number points here
 	advisories  map[string]*advisory
 
 	planned map[int64]struct{} // the days that have a plan
@@ -86,6 +87,7 @@ type pkg struct {
 type release struct {
 	version version.V
 	day     int64
+	number  int // in state.released
 }
 
 type advisory struct {

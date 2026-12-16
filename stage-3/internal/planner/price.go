@@ -20,7 +20,7 @@ const (
 const (
 	// level corrects the model of learnPrices. It asks for more slots than the pairs do in play,
 	// where teams upgrade too and a pair often waits for its window.
-	level = 0.5
+	level = 0.35
 	// together makes a shared upgrade cheaper than its slot divided by those who need it: the
 	// slot is often spent for the others anyway.
 	together = 1.5

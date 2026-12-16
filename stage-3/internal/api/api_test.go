@@ -21,6 +21,8 @@ type recorder struct {
 	token   string
 	id      string
 	query   wire.ExposureQuery
+	asOf    *int64
+	problem string
 	fleet   wire.Fleet
 	doc     string
 	err     error
@@ -36,8 +38,8 @@ func (c *recorder) answer(call string) wire.Response {
 }
 
 func (c *recorder) Execute(r wire.Request) wire.Response { c.request = r; return c.answer("execute") }
-func (c *recorder) Deployment(t, id string) wire.Response {
-	c.token, c.id = t, id
+func (c *recorder) Deployment(t, id string, asOf *int64, problem string) wire.Response {
+	c.token, c.id, c.asOf, c.problem = t, id, asOf, problem
 	return c.answer("deployment")
 }
 func (c *recorder) Advisory(t, id string) wire.Response {
@@ -48,10 +50,13 @@ func (c *recorder) Exposures(t string, q wire.ExposureQuery) wire.Response {
 	c.token, c.query = t, q
 	return c.answer("exposures")
 }
-func (c *recorder) Summary(t string) wire.Response { c.token = t; return c.answer("summary") }
-func (c *recorder) Reset(f wire.Fleet) error       { c.call, c.fleet = "reset", f; return c.err }
-func (c *recorder) Export() ([]byte, error)        { c.call = "export"; return []byte(`{"d":1}`), c.err }
-func (c *recorder) Import(doc []byte) error        { c.call, c.doc = "import", string(doc); return c.err }
+func (c *recorder) Summary(t string, asOf *int64, problem string) wire.Response {
+	c.token, c.asOf, c.problem = t, asOf, problem
+	return c.answer("summary")
+}
+func (c *recorder) Reset(f wire.Fleet) error { c.call, c.fleet = "reset", f; return c.err }
+func (c *recorder) Export() ([]byte, error)  { c.call = "export"; return []byte(`{"d":1}`), c.err }
+func (c *recorder) Import(doc []byte) error  { c.call, c.doc = "import", string(doc); return c.err }
 
 func send(c Core, method, target, body string, headers ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, target, strings.NewReader(body))

@@ -18,10 +18,11 @@ import (
 // Core is what the surface asks of the domain core; *core.Service implements it.
 type Core interface {
 	Execute(wire.Request) wire.Response
-	Deployment(token, id string) wire.Response
+	// The two reads of the past take the day asked for, or why it was badly written.
+	Deployment(token, id string, asOf *int64, problem string) wire.Response
 	Advisory(token, id string) wire.Response
 	Exposures(token string, q wire.ExposureQuery) wire.Response
-	Summary(token string) wire.Response
+	Summary(token string, asOf *int64, problem string) wire.Response
 	Reset(wire.Fleet) error
 	Export() ([]byte, error)
 	Import([]byte) error
@@ -119,7 +120,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) wire.Response {
 		case get && path[0] == "exposures":
 			return s.core.Exposures(bearer(r), wire.ParseExposureQuery(r.URL.RawQuery))
 		case get && path[0] == "summary":
-			return s.core.Summary(bearer(r))
+			asOf, problem := wire.ParseAsOf(r.URL.RawQuery)
+			return s.core.Summary(bearer(r), asOf, problem)
 		case post && path[0] == "releases":
 			return s.execute(w, r, wire.OpRelease, path, "")
 		case post && path[0] == "advisories":
@@ -136,7 +138,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) wire.Response {
 	case len(path) == 2:
 		switch {
 		case get && path[0] == "deployments":
-			return s.core.Deployment(bearer(r), path[1])
+			asOf, problem := wire.ParseAsOf(r.URL.RawQuery)
+			return s.core.Deployment(bearer(r), path[1], asOf, problem)
 		case get && path[0] == "advisories":
 			return s.core.Advisory(bearer(r), path[1])
 		case path[0] == "_test":

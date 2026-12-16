@@ -23,10 +23,11 @@ func (l List[T]) MarshalJSON() ([]byte, error) {
 
 // ReleaseView is one release: {"release": ...}.
 type ReleaseView struct {
-	Ecosystem version.Ecosystem `json:"ecosystem"`
-	Package   string            `json:"package"`
-	Version   string            `json:"version"`
-	Day       int64             `json:"day"`
+	Ecosystem version.Ecosystem     `json:"ecosystem"`
+	Package   string                `json:"package"`
+	Version   string                `json:"version"`
+	Day       int64                 `json:"day"`
+	Requires  List[RequirementView] `json:"requires"`
 }
 
 // ReleaseBody answers POST /releases.
@@ -55,6 +56,21 @@ func bound(v *version.V) *string {
 	}
 	s := v.String()
 	return &s
+}
+
+// RequirementView is one requirement of a release, its bounds written as they were.
+type RequirementView struct {
+	Package string    `json:"package"`
+	Range   RangeView `json:"range"`
+}
+
+// Requirements turns requirements into their answer form.
+func Requirements(requires []Requirement) List[RequirementView] {
+	out := make(List[RequirementView], len(requires))
+	for i, r := range requires {
+		out[i] = RequirementView{r.Package, RangeView{bound(r.Range.Introduced), bound(r.Range.Fixed)}}
+	}
+	return out
 }
 
 // AdvisoryView is an advisory as shown to feed and ops.
@@ -135,6 +151,7 @@ type ExposureView struct {
 	Ecosystem    version.Ecosystem `json:"ecosystem"`
 	Package      string            `json:"package"`
 	Version      string            `json:"version"`
+	Via          List[string]      `json:"via"` // the top-level packages that bring it in
 	OpenedDay    int64             `json:"opened_day"`
 	FixBy        int64             `json:"fix_by"`
 	Exploited    bool              `json:"exploited"`

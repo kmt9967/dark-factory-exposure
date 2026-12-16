@@ -44,6 +44,14 @@ type Release struct {
 	Package   string            `json:"package"`
 	Version   version.V         `json:"version"`
 	Day       int64             `json:"day"`
+	Requires  []Requirement     `json:"requires"` // as written; empty when the body has none
+}
+
+// Requirement is one package of the release's ecosystem that it works only with in a range.
+// No release names its own package, or one twice.
+type Requirement struct {
+	Package string        `json:"package"`
+	Range   version.Range `json:"range"` // bounds in the release's ecosystem
 }
 
 // Advisory is the body of POST /advisories.
@@ -137,13 +145,15 @@ type Fleet struct {
 	OpsToken     string       `json:"ops_token"`
 }
 
-// ExposureQuery is the query of GET /exposures. Problem says why limit, after or ecosystem
-// is invalid; it is reported only once the deployment id has been judged.
+// ExposureQuery is the query of GET /exposures. Problem says why limit, after, ecosystem or
+// as_of is badly written; it is reported only once the deployment id has been judged. Whether
+// the day of as_of is in reach is for the core to judge.
 type ExposureQuery struct {
 	DeploymentID    string            // "" for every deployment the caller may see
 	Ecosystem       version.Ecosystem // "" for every ecosystem
 	Limit           int               // 1 to 500
 	AfterDeployment string            // "" when there is no after
 	AfterAdvisory   string
+	AsOf            *int64 // nil for the present
 	Problem         string
 }

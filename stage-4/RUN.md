@@ -1,16 +1,16 @@
-# Running the Exposure service (stage 3)
+# Running the Exposure service (stage 4)
 
 The service keeps track of which deployments run a vulnerable package version, when each has
 to be fixed, and which upgrades go out in which maintenance window. It is one binary with an
 operations dashboard built in.
 
-Needs Docker. Run from this folder (`stage-3/`).
+Needs Docker. Run from this folder (`stage-4/`).
 
 ## Build and start
 
 ```sh
-docker build -t exposure:stage-3 .
-docker run -d --name exposure --cpus 2 --memory 3g -p 8080:8080 -e PORT=8080 exposure:stage-3
+docker build -t exposure:stage-4 .
+docker run -d --name exposure --cpus 2 --memory 3g -p 8080:8080 -e PORT=8080 exposure:stage-4
 curl --retry 20 --retry-delay 1 --retry-all-errors -s http://localhost:8080/health
 ```
 
@@ -66,11 +66,32 @@ The exposure of `libz` says `"via": ["api"]`: `api` is what brings it in. Moving
 would break `api`, so the plan moves both, or with one slot neither. `as_of` reads the fleet as
 it stood on an earlier day.
 
+## Accept a risk, revise an advisory, read what was known
+
+Go on in the same shell. A team or ops accepts the risk of an open exposure until a day; the
+feed amends or withdraws an advisory, and may report an exploit that began earlier (`since`).
+
+```sh
+post payments-token /acceptances k1 '{"deployment_id": "checkout", "advisory_id": "ADV-2", "until": 10, "day": 1}'
+post feed-token /advisories/ADV-1/amendments m1 '{"day": 2, "severity": 95}'
+post feed-token /advisories/ADV-2/exploited e1 '{"day": 2, "since": 1}'
+curl -s http://localhost:8080/exposures -H "Authorization: Bearer ops-token"; echo
+curl -s "http://localhost:8080/summary?as_of=1&known=1" -H "Authorization: Bearer ops-token"; echo
+post feed-token /advisories/ADV-1/withdrawal w1 '{"day": 3}'
+curl -s http://localhost:8080/summary -H "Authorization: Bearer ops-token"; echo
+```
+
+An accepted exposure stays in the list and in the open count, with `accepted_until`; until that
+day is over it is not overdue, adds no risk, and no plan has to close it. `as_of=1` reads day 1
+with everything learnt since; adding `known=1` reads it as it looked at the end of day 1. A
+scanner may also report late, up to 14 days behind the newest day the service has seen.
+
 ## Dashboard
 
 Open <http://localhost:8080/dashboard>, type the ops token (`ops-token` above) and select
 **Open**. It shows the day, the open exposures, how many are overdue or being exploited, the
-risk today and the list itself, which can be narrowed to one ecosystem. **Refresh** reads again.
+risk today and the list itself, which can be narrowed to one ecosystem. A row whose risk has
+been accepted says until which day. **Refresh** reads again.
 
 The page needs no other host. The token stays in the page's memory: reloading forgets it.
 
@@ -94,6 +115,10 @@ The data lives in `/data` inside the container. It survives `docker stop`, `dock
 
 The `/_test/` endpoints need no token: reset, export and import let anyone who can reach the
 port replace or read everything, so publish the port only where that is acceptable.
+
+`POST /_test/import` also takes an export of an earlier stage. Such data says nothing about what
+was known on which day, so afterwards a scan dated before its newest day is refused, and `known`
+must be at least that day.
 
 ## The bound on the search
 

@@ -99,7 +99,7 @@ async function get(path, signal) {
 // Days and risk can be larger than a JavaScript number holds exactly, so they stay text.
 // Ids, packages and versions cannot contain a quote, so the pattern only meets field names.
 function parse(text) {
-  return JSON.parse(text.replace(/"(day|fix_by|opened_day|risk)":(\d+)/g, '"$1":"$2"'));
+  return JSON.parse(text.replace(/"(day|fix_by|opened_day|risk|accepted_until)":(\d+)/g, '"$1":"$2"'));
 }
 
 function judge(summary, page) {
@@ -242,6 +242,9 @@ function row(exposure, today) {
   const stateContent = [badge];
   // The state names only the worse of the two, so say when both hold.
   if (exposure.exploited && exposure.overdue) stateContent.push(element('span', 'note late', 'also overdue'));
+  // An accepted exposure is open but nothing is asked of anyone, so its days over are no alarm.
+  const accepted = exposure.accepted_until !== null;
+  if (accepted) stateContent.push(element('span', 'note', `Accepted until day ${exposure.accepted_until}`));
 
   const left = BigInt(exposure.fix_by) - today;
   const when = left > 1n ? `${left} days left` : left === 1n ? '1 day left' : left === 0n ? 'due today' :
@@ -253,7 +256,7 @@ function row(exposure, today) {
     cell('package', 'Package', value('package', `${exposure.ecosystem} ${exposure.package}`), ...broughtBy(exposure)),
     cell('version', 'Runs version', value('version', exposure.version, 'code')),
     cell('due', 'Fix by day', value('due', exposure.fix_by, 'number'),
-      element('span', left < 0n ? 'note late' : 'note', when)),
+      element('span', left < 0n && !accepted ? 'note late' : 'note', when)),
     cell('state', 'State', ...stateContent),
   );
   return node;

@@ -117,9 +117,15 @@ function judge(summary, page) {
 
 function showDenied(message) {
   clearFleet();
-  ui.unreachable.hidden = true;
+  hideUnreachable();
   ui.deniedText.textContent = message;
   ui.denied.hidden = false;
+}
+
+// hideUnreachable keeps a keyboard user's place: "Try again" goes away with its banner.
+function hideUnreachable() {
+  if (ui.unreachable.contains(document.activeElement)) ui.refresh.focus();
+  ui.unreachable.hidden = true;
 }
 
 // A failure that says nothing about the token: what was read before stays, marked as old.
@@ -158,7 +164,7 @@ function showFleet(summary, page, ecosystem) {
   ui.readAt.textContent = `Read at ${time}`;
   ui.staleTag.hidden = true;
   ui.fleet.classList.remove('stale');
-  ui.unreachable.hidden = true;
+  hideUnreachable();
   ui.fleet.hidden = false;
   ui.announce.textContent = `Day ${summary.day}: ${count(summary.open_exposures, 'open exposure')}, ` +
     `${summary.overdue} overdue, ${summary.exploited_open} exploited.`;

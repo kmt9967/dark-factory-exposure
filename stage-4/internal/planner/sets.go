@@ -125,6 +125,7 @@ type search struct {
 	steps    int // left for the set that is being mended
 	total    int // left for all that is still to be looked at
 	found    [][]change
+	cut      bool // a limit ended a search, so there may be sets that were not found
 }
 
 // around returns the sets that gain in one part of the host, each found once.
@@ -160,7 +161,11 @@ func (s *search) gain(c change) float64 {
 func (s *search) try(c change) {
 	h := s.h
 	target := s.packages[h.running[c.running].Package].future.targets[c.target]
-	if target <= h.running[c.running].Release || target == h.at[c.running] || s.steps <= 0 || s.total <= 0 {
+	if target <= h.running[c.running].Release || target == h.at[c.running] {
+		return
+	}
+	if s.steps <= 0 || s.total <= 0 {
+		s.cut = true
 		return
 	}
 	s.steps--
@@ -188,6 +193,8 @@ func (s *search) try(c change) {
 				s.try(change{holder, t})
 			}
 		}
+	default:
+		s.cut = true
 	}
 	s.chosen = s.chosen[:len(s.chosen)-1]
 	h.at[c.running] = before

@@ -12,7 +12,8 @@ import "exposure/internal/rules"
 // deployments upgrade together. From the pairs come the sets of upgrades of one deployment that
 // rule 3 allows together (sets.go). The slots then go, offer by offer, to what adds the most for
 // each slot: one set, or a few releases of shared packages for every deployment that gains by a
-// set of them (choose.go).
+// set of them (choose.go). Where that search was cut short, the plan is compared with the one of
+// rules.Quick, and the one that avoids more loss is taken (rival.go).
 //
 // When slots are left though nothing more gains, rule 4 still asks to close what a set can close.
 // rules.Settle, which every plan goes through, adds that.
@@ -23,5 +24,11 @@ func Plan(in *Input) []Upgrade {
 	if in.Quick || in.Slots <= 0 {
 		return rules.Quick(in)
 	}
-	return spend(in, judgeAll(in, learn(in), newestOutside(in.Packages))).upgrades()
+	o := learn(in)
+	packages := judgeAll(in, o, newestOutside(in.Packages))
+	m := spend(in, packages)
+	if !m.cut {
+		return m.upgrades()
+	}
+	return best(in, o, packages, m.upgrades())
 }

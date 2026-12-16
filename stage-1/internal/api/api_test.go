@@ -211,3 +211,36 @@ func TestPanicIsAnsweredAndTheServerGoesOn(t *testing.T) {
 		}
 	}
 }
+
+// "." and ".." are legal ids (spec §3). They must arrive as written: a router that cleans
+// paths would redirect them away. Sent over a real connection, as the server sees them.
+func TestDotIds(t *testing.T) {
+	core := &recorder{}
+	server := httptest.NewServer(New(core))
+	defer server.Close()
+	for _, c := range []struct{ method, path, call, id string }{
+		{"GET", "/deployments/.", "deployment", "."},
+		{"GET", "/deployments/..", "deployment", ".."},
+		{"GET", "/advisories/%2E%2E", "advisory", ".."},
+		{"POST", "/deployments/../scans", "execute", ".."},
+		{"POST", "/advisories/./exploited", "execute", "."},
+	} {
+		*core = recorder{}
+		req, err := http.NewRequest(c.method, server.URL+c.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultTransport.RoundTrip(req) // follows no redirect
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		got := core.id
+		if c.method == "POST" {
+			got = core.request.PathID
+		}
+		if res.StatusCode != 200 || core.call != c.call || got != c.id {
+			t.Errorf("%s %s: %d, called %q with %q", c.method, c.path, res.StatusCode, core.call, got)
+		}
+	}
+}

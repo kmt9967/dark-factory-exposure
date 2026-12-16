@@ -56,8 +56,11 @@ func Settle(in *Input, proposed []Upgrade) (plan []Upgrade, faults []string) {
 		d.planned[u.Deployment*n+u.Package] = 0
 	}
 	if d.slotsFor(kept) <= in.Slots {
+		var one [1]Upgrade
+		d.upgrades = slices.Grow(d.upgrades, len(kept))
 		for _, u := range kept {
-			d.Add([]Upgrade{u}) // one by one: each deployment has been judged as a whole
+			one[0] = u
+			d.Add(one[:]) // one by one: each deployment has been judged as a whole
 		}
 	} else {
 		for _, set := range d.linked(kept) {

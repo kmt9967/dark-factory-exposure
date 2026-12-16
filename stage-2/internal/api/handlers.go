@@ -49,7 +49,7 @@ func readBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, erro
 	return b.Bytes(), nil
 }
 
-// execute hands one of the seven POSTs to the core. A bad body or key is not answered here:
+// execute hands a POST that changes state to the core. A bad body or key is not answered here:
 // the core refuses a bad token or an unknown id first.
 func (s *Server) execute(w http.ResponseWriter, r *http.Request, op wire.Op, path []string, id string) wire.Response {
 	body, err := readBody(w, r, maxRequestBody)

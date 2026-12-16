@@ -23,6 +23,7 @@ func (l List[T]) MarshalJSON() ([]byte, error) {
 
 // ReleaseView is one release: {"release": ...}.
 type ReleaseView struct {
+	Ecosystem version.Ecosystem `json:"ecosystem"`
 	Package string `json:"package"`
 	Version string `json:"version"`
 	Day     int64  `json:"day"`
@@ -59,6 +60,7 @@ func bound(v *version.V) *string {
 // AdvisoryView is an advisory as shown to feed and ops.
 type AdvisoryView struct {
 	ID           string          `json:"advisory_id"`
+	Ecosystem version.Ecosystem `json:"ecosystem"`
 	Package      string          `json:"package"`
 	Ranges       List[RangeView] `json:"ranges"`
 	Severity     int             `json:"severity"`
@@ -74,6 +76,7 @@ type AdvisoryBody struct {
 
 // RunningView is one package a deployment runs.
 type RunningView struct {
+	Ecosystem version.Ecosystem `json:"ecosystem"`
 	Package string `json:"package"`
 	Version string `json:"version"`
 }
@@ -108,6 +111,7 @@ type TokenBody struct {
 // UpgradeView is one upgrade of a plan.
 type UpgradeView struct {
 	DeploymentID string `json:"deployment_id"`
+	Ecosystem version.Ecosystem `json:"ecosystem"`
 	Package      string `json:"package"`
 	Version      string `json:"version"`
 }
@@ -128,6 +132,7 @@ type PlanBody struct {
 type ExposureView struct {
 	DeploymentID string `json:"deployment_id"`
 	AdvisoryID   string `json:"advisory_id"`
+	Ecosystem version.Ecosystem `json:"ecosystem"`
 	Package      string `json:"package"`
 	Version      string `json:"version"`
 	OpenedDay    int64  `json:"opened_day"`
@@ -149,6 +154,32 @@ type SummaryView struct {
 	Overdue       int   `json:"overdue"`
 	ExploitedOpen int   `json:"exploited_open"`
 	Risk          int64 `json:"risk"`
+}
+
+// YankView is a yanked release, its version written as it was released.
+type YankView struct {
+	Ecosystem version.Ecosystem `json:"ecosystem"`
+	Package   string            `json:"package"`
+	Version   string            `json:"version"`
+	Day       int64             `json:"day"`
+}
+
+// YankBody answers POST /yanks.
+type YankBody struct {
+	Yank YankView `json:"yank"`
+}
+
+// FreezeView is one freeze of a deployment.
+type FreezeView struct {
+	DeploymentID string `json:"deployment_id"`
+	From         int64  `json:"from"`
+	Until        int64  `json:"until"`
+	Day          int64  `json:"day"`
+}
+
+// FreezeBody answers POST /freezes.
+type FreezeBody struct {
+	Freeze FreezeView `json:"freeze"`
 }
 
 // The error codes of the specification, plus the two the server needs of its own.

@@ -105,21 +105,34 @@ func (r *reader) packageName(o map[string]any) string {
 	return s
 }
 
-func (r *reader) version(o map[string]any, name string) version.V {
+// ecosystem is the optional field of that name; a body without it means plain.
+func (r *reader) ecosystem(o map[string]any) version.Ecosystem {
+	if _, given := o["ecosystem"]; !given {
+		return version.Plain
+	}
+	e, ok := version.ParseEcosystem(r.text(o, "ecosystem"))
+	if !ok {
+		r.fail(`ecosystem must be "plain", "wren", "heron" or "crane"`)
+		return version.Plain
+	}
+	return e
+}
+
+func (r *reader) version(o map[string]any, name string, e version.Ecosystem) version.V {
 	s := r.text(o, name)
-	v, err := version.Parse(s)
+	v, err := version.Parse(e, s)
 	if err != nil {
-		r.fail("%s must be a version MAJOR.MINOR.PATCH", name)
+		r.fail("%s must be a version of the %s ecosystem, at most 64 characters", name, e)
 	}
 	return v
 }
 
 // bound is one end of a range: a version, or null. It must be present either way.
-func (r *reader) bound(o map[string]any, name string) *version.V {
+func (r *reader) bound(o map[string]any, name string, e version.Ecosystem) *version.V {
 	if v, ok := o[name]; ok && v == nil {
 		return nil
 	}
-	v := r.version(o, name)
+	v := r.version(o, name, e)
 	return &v
 }
 

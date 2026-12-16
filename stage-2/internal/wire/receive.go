@@ -8,7 +8,7 @@ import (
 
 const maxKeyLength = 200
 
-// Received is what the server took off the socket for one of the seven POSTs.
+// Received is what the server took off the socket for one of the POSTs that change state.
 type Received struct {
 	Op     Op
 	Token  string   // bearer token, "" when there is none

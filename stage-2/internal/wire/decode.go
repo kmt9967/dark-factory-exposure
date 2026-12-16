@@ -11,7 +11,7 @@ import (
 
 // Each Decode function returns the body as its type, or the first reason it is not one.
 
-// Decode reads the body of one of the seven POSTs into the value type that fits op.
+// Decode reads the body of one of the POSTs into the value type that fits op.
 func Decode(op Op, body []byte) (any, error) {
 	v, err := parse(body)
 	if err != nil {
@@ -37,6 +37,10 @@ func decodeValue(op Op, v any) (any, error) {
 		out = decodeChange(r, v)
 	case OpToken:
 		out = decodeToken(r, v)
+	case OpYank:
+		out = decodeYank(r, v)
+	case OpFreeze:
+		out = decodeFreeze(r, v)
 	case OpPlan:
 		o := r.object(v, "the body", "day", "slots")
 		out = Plan{Day: r.day(o), Slots: int(r.integer(o, "slots", 0, 1000))}
@@ -50,14 +54,36 @@ func decodeValue(op Op, v any) (any, error) {
 }
 
 func decodeRelease(r *reader, v any) Release {
-	o := r.object(v, "the body", "package", "version", "day")
-	return Release{Package: r.packageName(o), Version: r.version(o, "version"), Day: r.day(o)}
+	o := r.object(v, "the body", "ecosystem", "package", "version", "day")
+	e := r.ecosystem(o)
+	return Release{Ecosystem: e, Package: r.packageName(o), Version: r.version(o, "version", e), Day: r.day(o)}
+}
+
+func decodeYank(r *reader, v any) Yank {
+	o := r.object(v, "the body", "ecosystem", "package", "version", "day")
+	e := r.ecosystem(o)
+	return Yank{Ecosystem: e, Package: r.packageName(o), Version: r.version(o, "version", e), Day: r.day(o)}
+}
+
+func decodeFreeze(r *reader, v any) Freeze {
+	o := r.object(v, "the body", "deployment_id", "from", "until", "day")
+	f := Freeze{DeploymentID: r.id(o, "deployment_id"), Day: r.day(o)}
+	f.From = r.integer(o, "from", 0, MaxDay)
+	f.Until = r.integer(o, "until", 0, MaxDay)
+	switch {
+	case f.From < f.Day:
+		r.fail("from must not be before day")
+	case f.Until < f.From:
+		r.fail("until must not be before from")
+	}
+	return f
 }
 
 func decodeAdvisory(r *reader, v any) Advisory {
-	o := r.object(v, "the body", "advisory_id", "package", "ranges", "severity", "likelihood", "day")
+	o := r.object(v, "the body", "advisory_id", "ecosystem", "package", "ranges", "severity", "likelihood", "day")
 	a := Advisory{
 		ID:         r.id(o, "advisory_id"),
+		Ecosystem:  r.ecosystem(o),
 		Package:    r.packageName(o),
 		Severity:   int(r.integer(o, "severity", 0, 100)),
 		Likelihood: int(r.integer(o, "likelihood", 0, 1000)),
@@ -65,7 +91,7 @@ func decodeAdvisory(r *reader, v any) Advisory {
 	}
 	for _, entry := range r.list(o, "ranges", 1, 10) {
 		o := r.object(entry, "a range", "introduced", "fixed")
-		from, to := r.bound(o, "introduced"), r.bound(o, "fixed")
+		from, to := r.bound(o, "introduced", a.Ecosystem), r.bound(o, "fixed", a.Ecosystem)
 		if from != nil && to != nil && from.Compare(*to) >= 0 {
 			r.fail("introduced must be older than fixed")
 		}
@@ -78,14 +104,19 @@ func decodeScan(r *reader, v any) Scan {
 	o := r.object(v, "the body", "day", "packages")
 	entries := r.list(o, "packages", 0, -1)
 	s := Scan{Day: r.day(o), Packages: make([]PackageVersion, 0, len(entries))}
-	seen := make(map[string]bool, len(entries))
+	type name struct {
+		ecosystem version.Ecosystem
+		pkg       string
+	}
+	seen := make(map[name]bool, len(entries))
 	for _, entry := range entries {
-		o := r.object(entry, "a package", "package", "version")
-		p := PackageVersion{Package: r.packageName(o), Version: r.version(o, "version")}
-		if seen[p.Package] {
-			r.fail("the package %q is listed twice", p.Package)
+		o := r.object(entry, "a package", "ecosystem", "package", "version")
+		e := r.ecosystem(o)
+		p := PackageVersion{Ecosystem: e, Package: r.packageName(o), Version: r.version(o, "version", e)}
+		if seen[name{e, p.Package}] {
+			r.fail("the package %q of %s is listed twice", p.Package, e)
 		}
-		seen[p.Package] = true
+		seen[name{e, p.Package}] = true
 		s.Packages = append(s.Packages, p)
 		if r.err != nil {
 			break
@@ -227,6 +258,14 @@ func ParseExposureQuery(raw string) ExposureQuery {
 			q.Problem = err.Error()
 		} else {
 			q.Limit = n
+		}
+	}
+	if given, ok := values["ecosystem"]; ok {
+		e, known := version.ParseEcosystem(given[0])
+		if len(given) != 1 || !known {
+			q.Problem = `ecosystem must be "plain", "wren", "heron" or "crane"`
+		} else {
+			q.Ecosystem = e
 		}
 	}
 	if given, ok := values["after"]; ok {

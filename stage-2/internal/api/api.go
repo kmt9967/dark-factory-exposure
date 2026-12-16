@@ -110,6 +110,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) wire.Response {
 			return s.execute(w, r, wire.OpToken, path, "")
 		case post && path[0] == "plans":
 			return s.execute(w, r, wire.OpPlan, path, "")
+		case post && path[0] == "yanks":
+			return s.execute(w, r, wire.OpYank, path, "")
+		case post && path[0] == "freezes":
+			return s.execute(w, r, wire.OpFreeze, path, "")
 		}
 	case len(path) == 2:
 		switch {

@@ -4,7 +4,7 @@ package wire
 
 import "exposure/internal/version"
 
-// Op names one of the seven POSTs that change state.
+// Op names one of the POSTs that change state.
 type Op int
 
 const (
@@ -15,9 +15,11 @@ const (
 	OpChange
 	OpToken
 	OpPlan
+	OpYank
+	OpFreeze
 )
 
-// Request is one of the seven POSTs as the surface received it. Token, caller, path id and
+// Request is one of those POSTs as the surface received it. Token, caller, path id and
 // repeated key are judged by the core, in the order the specification gives, so a request
 // with a bad body or key still reaches it and only carries the reason in Problem.
 type Request struct {
@@ -38,19 +40,21 @@ type Response struct {
 
 // Release is the body of POST /releases.
 type Release struct {
-	Package string    `json:"package"`
-	Version version.V `json:"version"`
-	Day     int64     `json:"day"`
+	Ecosystem version.Ecosystem `json:"ecosystem"` // Plain when the body names none
+	Package   string            `json:"package"`
+	Version   version.V         `json:"version"`
+	Day       int64             `json:"day"`
 }
 
 // Advisory is the body of POST /advisories.
 type Advisory struct {
-	ID         string          `json:"advisory_id"`
-	Package    string          `json:"package"`
-	Ranges     []version.Range `json:"ranges"`
-	Severity   int             `json:"severity"`
-	Likelihood int             `json:"likelihood"`
-	Day        int64           `json:"day"`
+	ID         string            `json:"advisory_id"`
+	Ecosystem  version.Ecosystem `json:"ecosystem"`
+	Package    string            `json:"package"`
+	Ranges     []version.Range   `json:"ranges"` // bounds in Ecosystem's versions
+	Severity   int               `json:"severity"`
+	Likelihood int               `json:"likelihood"`
+	Day        int64             `json:"day"`
 }
 
 // Exploited is the body of POST /advisories/{id}/exploited.
@@ -60,11 +64,12 @@ type Exploited struct {
 
 // PackageVersion is one entry of a scan.
 type PackageVersion struct {
-	Package string    `json:"package"`
-	Version version.V `json:"version"`
+	Ecosystem version.Ecosystem `json:"ecosystem"`
+	Package   string            `json:"package"`
+	Version   version.V         `json:"version"`
 }
 
-// Scan is the body of POST /deployments/{id}/scans. No package is listed twice.
+// Scan is the body of POST /deployments/{id}/scans. No package of one ecosystem is listed twice.
 type Scan struct {
 	Day      int64            `json:"day"`
 	Packages []PackageVersion `json:"packages"`
@@ -93,6 +98,22 @@ type Plan struct {
 	Slots int   `json:"slots"`
 }
 
+// Yank is the body of POST /yanks. Version may be written another way than it was released.
+type Yank struct {
+	Ecosystem version.Ecosystem `json:"ecosystem"`
+	Package   string            `json:"package"`
+	Version   version.V         `json:"version"`
+	Day       int64             `json:"day"`
+}
+
+// Freeze is the body of POST /freezes: Day <= From <= Until.
+type Freeze struct {
+	DeploymentID string `json:"deployment_id"`
+	From         int64  `json:"from"`
+	Until        int64  `json:"until"`
+	Day          int64  `json:"day"`
+}
+
 // Team is a team of the reset body.
 type Team struct {
 	ID    string `json:"team_id"`
@@ -116,11 +137,12 @@ type Fleet struct {
 	OpsToken     string       `json:"ops_token"`
 }
 
-// ExposureQuery is the query of GET /exposures. Problem says why limit or after is
-// invalid; it is reported only once the deployment id has been judged.
+// ExposureQuery is the query of GET /exposures. Problem says why limit, after or ecosystem
+// is invalid; it is reported only once the deployment id has been judged.
 type ExposureQuery struct {
-	DeploymentID    string // "" for every deployment the caller may see
-	Limit           int    // 1 to 500
+	DeploymentID    string            // "" for every deployment the caller may see
+	Ecosystem       version.Ecosystem // "" for every ecosystem
+	Limit           int               // 1 to 500
 	AfterDeployment string // "" when there is no after
 	AfterAdvisory   string
 	Problem         string

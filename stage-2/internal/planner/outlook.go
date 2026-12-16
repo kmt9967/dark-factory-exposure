@@ -4,10 +4,6 @@ import "math"
 
 // What the planner assumes where neither the specification nor the data say anything.
 const (
-	// meanRemaining is the expected number of days left. Nobody tells the service when the
-	// quarter ends; from any day of a quarter about half of it is left on average. A day s days
-	// ahead therefore counts exp(-s/meanRemaining), the chance that it is still played.
-	meanRemaining = 45
 	// lookahead is how many days ahead a decision is followed.
 	lookahead = 60
 	// maxStale is how many releases behind the newest a version is told apart.
@@ -17,6 +13,10 @@ const (
 	// firstExploitDelay is the first guess of the mean days from publication to exploitation.
 	firstExploitDelay = 10
 )
+
+// meanRemaining discounts the future: a day s days ahead counts exp(-s/meanRemaining). Nobody
+// tells the service when the quarter ends, and what it expects of a distant day is often wrong.
+const meanRemaining = 25
 
 // pattern is what one past advisory looked like when it was published. Future advisories are
 // drawn from these.

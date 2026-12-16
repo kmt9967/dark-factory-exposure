@@ -13,12 +13,43 @@ type move struct {
 	value     float64
 }
 
-// choose fills the slots greedily: each goes to the move that adds the most value. A second
-// release of a shared package counts only for what it adds to the first.
+// choose returns the plan that spends the slots best.
 func choose(in *Input, newest [][]int, packages []judged) []Upgrade {
-	chosen := make([][]int, len(packages)) // the target of each pair, -1 for none
-	var moves []move                       // of plain packages, best first
-	shared := make([]move, len(packages))  // the best move of each shared package
+	chosen, _ := fillSlots(in, packages)
+	plan, slots := []Upgrade{}, countSlots(in.Packages)
+	for p := range packages {
+		for i, t := range chosen[p] {
+			if t >= 0 {
+				target := packages[p].future.targets[t]
+				plan = append(plan, Upgrade{packages[p].pairs[i].deployment, p, target})
+				slots.add(p, target)
+			}
+		}
+	}
+	// Rule 4: when slots are left though nothing more gains, every exposure that can still be
+	// closed is, by the newest release that does it.
+	for p := range packages {
+		for i := range packages[p].pairs {
+			if slots.used >= in.Slots {
+				return plan
+			}
+			if q := &packages[p].pairs[i]; q.closes && chosen[p][i] < 0 {
+				target := closingTarget(q.running, newest[p])
+				plan = append(plan, Upgrade{q.deployment, p, target})
+				slots.add(p, target)
+			}
+		}
+	}
+	return plan
+}
+
+// fillSlots gives the slots away one by one, each to the move that adds the most value. A second
+// release of a shared package counts only for what it adds to the first. It returns the target
+// chosen for every pair, -1 for none, and the value of the last slot.
+func fillSlots(in *Input, packages []judged) (chosen [][]int, lastSlot float64) {
+	chosen = make([][]int, len(packages))
+	var plain []move                      // of plain packages, best first
+	shared := make([]move, len(packages)) // the best move of each shared package
 	for p := range packages {
 		pairs := packages[p].pairs
 		chosen[p] = make([]int, len(pairs))
@@ -28,27 +59,28 @@ func choose(in *Input, newest [][]int, packages []judged) []Upgrade {
 				continue
 			}
 			if t := best(&pairs[i].value); pairs[i].value[t] > 0 {
-				moves = append(moves, move{p, i, t, pairs[i].value[t]})
+				plain = append(plain, move{p, i, t, pairs[i].value[t]})
 			}
 		}
 		if in.Packages[p].Shared {
 			shared[p] = bestShared(p, pairs, chosen[p])
 		}
 	}
-	slices.SortStableFunc(moves, func(a, b move) int { return cmp.Compare(b.value, a.value) })
-	slots := 0
-	for ; slots < in.Slots; slots++ {
+	slices.SortStableFunc(plain, func(a, b move) int { return cmp.Compare(b.value, a.value) })
+	for slots := 0; slots < in.Slots; slots++ {
 		next := move{}
 		for _, m := range shared {
 			if m.value > next.value {
 				next = m
 			}
 		}
-		if len(moves) > 0 && moves[0].value >= next.value {
-			chosen[moves[0].pkg][moves[0].pair] = moves[0].target
-			moves = moves[1:]
+		if len(plain) > 0 && plain[0].value >= next.value {
+			next, plain = plain[0], plain[1:]
+			chosen[next.pkg][next.pair] = next.target
+			lastSlot = next.value
 			continue
 		}
+		lastSlot = next.value
 		if next.value <= 0 {
 			break
 		}
@@ -60,18 +92,7 @@ func choose(in *Input, newest [][]int, packages []judged) []Upgrade {
 		}
 		shared[next.pkg] = bestShared(next.pkg, pairs, chosen[next.pkg])
 	}
-	plan := []Upgrade{}
-	for p := range packages {
-		for i, t := range chosen[p] {
-			if t >= 0 {
-				plan = append(plan, Upgrade{packages[p].pairs[i].deployment, p, packages[p].targets[t]})
-			}
-		}
-	}
-	if slots < in.Slots {
-		plan = closeRest(in, newest, packages, chosen, plan)
-	}
-	return plan
+	return chosen, lastSlot
 }
 
 // gain is what moving to the target adds to what was chosen before.
@@ -103,28 +124,6 @@ func bestShared(p int, pairs []pair, chosen []int) move {
 	}
 	t := best(&gain)
 	return move{p, -1, t, gain[t]}
-}
-
-// closeRest obeys rule 4 when slots are left though nothing more gains: every exposure that can
-// still be closed is, by the newest release that does it.
-func closeRest(in *Input, newest [][]int, packages []judged, chosen [][]int, plan []Upgrade) []Upgrade {
-	slots := countSlots(in.Packages)
-	for _, u := range plan {
-		slots.add(u.Package, u.Release)
-	}
-	for p := range packages {
-		for i := range packages[p].pairs {
-			if slots.used >= in.Slots {
-				return plan
-			}
-			if q := &packages[p].pairs[i]; q.closes && chosen[p][i] < 0 {
-				target := closingTarget(q.running, newest[p])
-				slots.add(p, target)
-				plan = append(plan, Upgrade{q.deployment, p, target})
-			}
-		}
-	}
-	return plan
 }
 
 // closingTarget is the newest release that closes one of the pair's exposures.

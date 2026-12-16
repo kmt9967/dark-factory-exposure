@@ -2,6 +2,7 @@ package planner
 
 import (
 	"cmp"
+	"math"
 	"slices"
 )
 
@@ -15,12 +16,12 @@ import (
 // used up, what is on the plan stays fixed and only joining it is free (join).
 func startingPlan(in *Input, newest [][]int) []Upgrade {
 	pairs := rankPairs(in, newest)
-	plan, slots := []Upgrade{}, countSlots(in.Packages)
+	plan, slots, closers := []Upgrade{}, countSlots(in.Packages), findClosers(in.Packages)
 	for i, p := range pairs {
 		if slots.used >= in.Slots {
 			return join(in, plan, pairs[i:])
 		}
-		target := oldestOutside(&in.Packages[p.pkg], p.advisory, p.running.Release)
+		target := closers.oldest(p.pkg, p.advisory, p.running.Release)
 		slots.add(p.pkg, target)
 		plan = append(plan, Upgrade{p.deployment, p.pkg, target})
 	}
@@ -29,9 +30,9 @@ func startingPlan(in *Input, newest [][]int) []Upgrade {
 
 // rankedPair is a pair that can be upgraded today, with its heaviest exposure that a release closes.
 type rankedPair struct {
+	order                     uint64 // the heaviest first, then by deployment
 	deployment, pkg, advisory int
 	running                   *Running
-	weight                    int64
 }
 
 // rankPairs lists the pairs in the order in which the policy comes to them.
@@ -48,16 +49,14 @@ func rankPairs(in *Input, newest [][]int) []rankedPair {
 		for r := range in.Deployments[d].Running {
 			running := &in.Deployments[d].Running[r]
 			if a, w := heaviest(in, d, running, newest[running.Package]); a >= 0 {
-				pairs = append(pairs, rankedPair{d, running.Package, a, running, w})
+				pairs = append(pairs, rankedPair{
+					uint64(math.MaxUint32-w)<<32 | uint64(d), d, running.Package, a, running})
 			}
 		}
 	}
 	slices.SortFunc(pairs, func(a, b rankedPair) int {
-		if a.weight != b.weight {
-			return cmp.Compare(b.weight, a.weight)
-		}
-		if a.deployment != b.deployment {
-			return cmp.Compare(a.deployment, b.deployment)
+		if a.order != b.order {
+			return cmp.Compare(a.order, b.order)
 		}
 		return cmp.Compare(in.Packages[a.pkg].Advisories[a.advisory].ID,
 			in.Packages[b.pkg].Advisories[b.advisory].ID)
@@ -82,14 +81,38 @@ func heaviest(in *Input, d int, running *Running, newest []int) (advisory int, h
 	return advisory, heaviest
 }
 
-// oldestOutside is the oldest release newer than running that a plan may move to and that lies
-// outside the advisory. There must be one.
-func oldestOutside(pkg *Package, advisory, running int) int {
-	target := running + 1
-	for pkg.Advisories[advisory].Inside[target] || pkg.Releases[target].Yanked {
-		target++
+// closers finds the oldest release that closes an exposure, and remembers for every advisory
+// what it found: many deployments share it.
+type closers struct {
+	packages []Package
+	// next[p][a][r] is the oldest release from r on that a plan may move to and that lies
+	// outside advisory a of package p.
+	next [][][]int32
+}
+
+func findClosers(packages []Package) *closers {
+	return &closers{packages, make([][][]int32, len(packages))}
+}
+
+// oldest is the oldest release newer than running that closes the advisory. There must be one.
+func (c *closers) oldest(p, advisory, running int) int {
+	if c.next[p] == nil {
+		c.next[p] = make([][]int32, len(c.packages[p].Advisories))
 	}
-	return target
+	next := c.next[p][advisory]
+	if next == nil {
+		releases, inside := c.packages[p].Releases, c.packages[p].Advisories[advisory].Inside
+		next = make([]int32, len(releases)+1)
+		next[len(releases)] = -1
+		for r := len(releases) - 1; r >= 0; r-- {
+			next[r] = next[r+1]
+			if !inside[r] && !releases[r].Yanked {
+				next[r] = int32(r)
+			}
+		}
+		c.next[p][advisory] = next
+	}
+	return int(next[running+1])
 }
 
 // join adds to a full plan the pairs that can close an exposure by moving to a release of a
@@ -111,13 +134,13 @@ func join(in *Input, plan []Upgrade, pairs []rankedPair) []Upgrade {
 		}
 		joined[u.Package].Releases[u.Release].Yanked = false
 	}
-	newest := newestOutside(joined)
+	newest, closers := newestOutside(joined), findClosers(joined)
 	for _, p := range pairs {
 		if joined[p.pkg].Releases == nil {
 			continue
 		}
 		if a, _ := heaviest(in, p.deployment, p.running, newest[p.pkg]); a >= 0 {
-			target := oldestOutside(&joined[p.pkg], a, p.running.Release)
+			target := closers.oldest(p.pkg, a, p.running.Release)
 			plan = append(plan, Upgrade{p.deployment, p.pkg, target})
 		}
 	}

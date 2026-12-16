@@ -69,16 +69,16 @@ func newestOutside(packages []Package) [][]int {
 type slotCount struct {
 	packages []Package
 	used     int
-	shared   map[[2]int]bool // the package and release of each shared slot
+	shared   [][]bool // for a shared package, the releases that have a slot
 }
 
 func countSlots(packages []Package) *slotCount {
-	return &slotCount{packages: packages, shared: map[[2]int]bool{}}
+	return &slotCount{packages: packages, shared: make([][]bool, len(packages))}
 }
 
 // cost is how many more slots moving one more deployment to the release takes.
 func (c *slotCount) cost(pkg, release int) int {
-	if c.shared[[2]int{pkg, release}] {
+	if c.shared[pkg] != nil && c.shared[pkg][release] {
 		return 0
 	}
 	return 1
@@ -86,9 +86,13 @@ func (c *slotCount) cost(pkg, release int) int {
 
 func (c *slotCount) add(pkg, release int) {
 	c.used += c.cost(pkg, release)
-	if c.packages[pkg].Shared {
-		c.shared[[2]int{pkg, release}] = true
+	if !c.packages[pkg].Shared {
+		return
 	}
+	if c.shared[pkg] == nil {
+		c.shared[pkg] = make([]bool, len(c.packages[pkg].Releases))
+	}
+	c.shared[pkg][release] = true
 }
 
 // legal checks a plan against rules 3 and 4 of specification §1, with slots counted as in
@@ -102,6 +106,9 @@ func legal(in *Input, newest [][]int, plan []Upgrade) bool {
 			return false
 		}
 		planned[pair] = u.Release
+		if u.Release < 0 || u.Release >= len(in.Packages[u.Package].Releases) {
+			return false
+		}
 		slots.add(u.Package, u.Release)
 	}
 	if slots.used > in.Slots {
@@ -116,8 +123,7 @@ func legal(in *Input, newest [][]int, plan []Upgrade) bool {
 			target, taken := planned[[2]int{d, running.Package}]
 			if taken {
 				releases := in.Packages[running.Package].Releases
-				if !open || target <= running.Release || target >= len(releases) ||
-					releases[target].Yanked {
+				if !open || target <= running.Release || releases[target].Yanked {
 					return false
 				}
 				found++

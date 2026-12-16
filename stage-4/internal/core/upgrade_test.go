@@ -3,8 +3,10 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,8 +15,9 @@ import (
 	"exposure/internal/wire"
 )
 
-// quarter is what the accepted stage 1 (revision a14140c) or 2 (6ffe84a) of the service answered
-// in a small quarter, after which it exported a document. The files in testdata are never written
+// quarter is what an accepted stage of the service (revisions a14140c, 6ffe84a and f98526d)
+// answered in a small quarter, after which it exported a document. In the one called
+// stage-3-after-2, stage 3 first took over the document of stage 2. The files in testdata are never written
 // anew, so a change of the stored form that breaks an upgrade shows here.
 type quarter struct {
 	Calls []struct {
@@ -27,13 +30,13 @@ type quarter struct {
 }
 
 // readQuarter returns the document that a stage exported, and the quarter that led to it.
-func readQuarter(t *testing.T, stage int) (doc []byte, q quarter) {
+func readQuarter(t *testing.T, name string) (doc []byte, q quarter) {
 	t.Helper()
-	doc, err := os.ReadFile(fmt.Sprintf("testdata/stage-%d-export.json", stage))
+	doc, err := os.ReadFile("testdata/" + name + "-export.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	answers, err := os.ReadFile(fmt.Sprintf("testdata/stage-%d-answers.json", stage))
+	answers, err := os.ReadFile("testdata/" + name + "-answers.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +105,7 @@ func asShownNow(s string) string {
 func TestAnUpgradeFromStage1ContinuesTheQuarter(t *testing.T) {
 	for name, takeOver := range takenOver {
 		t.Run(name, func(t *testing.T) {
-			doc, q := readQuarter(t, 1)
+			doc, q := readQuarter(t, "stage-1")
 			g := newRig(t)
 			takeOver(g, doc)
 
@@ -156,7 +159,7 @@ func TestAnUpgradeFromStage1ContinuesTheQuarter(t *testing.T) {
 func TestAnUpgradeFromStage2ContinuesTheQuarter(t *testing.T) {
 	for name, takeOver := range takenOver {
 		t.Run(name, func(t *testing.T) {
-			doc, q := readQuarter(t, 2)
+			doc, q := readQuarter(t, "stage-2")
 			g := newRig(t)
 			takeOver(g, doc)
 
@@ -210,9 +213,9 @@ func TestAnUpgradeFromStage2ContinuesTheQuarter(t *testing.T) {
 // After an import from an earlier stage, as_of is at least the highest day of the document, also
 // when that stage's data folder is opened, and whatever happens to the state from then on.
 func TestThePastBeginsWhereAnEarlierStageEnded(t *testing.T) {
-	for stage, highest := range map[int]int64{1: 11, 2: 10} {
+	for stage, highest := range map[string]int64{"stage-1": 11, "stage-2": 10} {
 		for name, takeOver := range takenOver {
-			t.Run(fmt.Sprint("stage ", stage, " ", name), func(t *testing.T) {
+			t.Run(stage+" "+name, func(t *testing.T) {
 				doc, q := readQuarter(t, stage)
 				g := newRig(t)
 				takeOver(g, doc)
@@ -239,6 +242,103 @@ func TestThePastBeginsWhereAnEarlierStageEnded(t *testing.T) {
 				g.reset(smallFleet) // and all is known again
 				today := int64(0)
 				g.want(g.s.Summary(opsToken, wire.Moment{AsOf: &today}, ""), 200, "")
+			})
+		}
+	}
+}
+
+// read asks for a path as ops.
+func (g *rig) read(path string) wire.Response {
+	g.t.Helper()
+	u, err := url.Parse(path)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	at := wire.Moment{}
+	for name, day := range map[string]**int64{"as_of": &at.AsOf, "known": &at.Known} {
+		if text := u.Query().Get(name); text != "" {
+			n, err := strconv.ParseInt(text, 10, 64)
+			if err != nil {
+				g.t.Fatal(err)
+			}
+			*day = &n
+		}
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	switch parts[0] {
+	case "summary":
+		return g.s.Summary(opsToken, at, "")
+	case "exposures":
+		return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 100, Ecosystem: version.Ecosystem(u.Query().Get("ecosystem")), Moment: at})
+	case "deployments":
+		return g.s.Deployment(opsToken, parts[1], at.AsOf, "")
+	default:
+		return g.s.Advisory(opsToken, parts[1])
+	}
+}
+
+func TestAnUpgradeFromStage3ContinuesTheQuarter(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		first, highest int64 // the days that stage 3 could be asked about
+		feed           string
+	}{{"stage-3", 0, 21, feedToken}, {"stage-3-after-2", 10, 32, "feed-2"}} {
+		for how, takeOver := range takenOver {
+			t.Run(c.name+" "+how, func(t *testing.T) {
+				doc, q := readQuarter(t, c.name)
+				g := newRig(t)
+				takeOver(g, doc)
+				invalid := func(path string, args ...any) {
+					t.Helper()
+					g.want(g.read(fmt.Sprintf(path, args...)), 422, "validation_failed")
+				}
+				// What was read before, of every day, reads the same, also as known on the last
+				// day of stage 3. What was known before that cannot be told.
+				before := func() {
+					t.Helper()
+					for path, answer := range q.Reads {
+						if !strings.Contains(path, "as_of") && g.s.state.day > c.highest {
+							continue
+						}
+						g.body(g.read(path), 200, asShownNow(answer))
+						if strings.Contains(path, "as_of") && !strings.HasPrefix(path, "/deployments") {
+							g.body(g.read(fmt.Sprint(path, "&known=", c.highest)), 200, asShownNow(answer))
+							invalid("%s&known=%d", path, c.highest-1)
+						}
+					}
+					invalid("/summary?as_of=%d", c.first-1)
+					for _, c := range q.Calls {
+						what, id := callOf(c.Path)
+						token := strings.Replace(c.Token, "team-2", "team-2b", 1)
+						g.body(g.postKey(token, what, id, c.Key, string(c.Body)), c.Status, c.Answer)
+					}
+				}
+				before()
+
+				if in := g.s.state.plannerInput(c.highest+1, 1); len(in.Recent) != 2 || len(in.Recent[1].Upgrades) == 0 && len(in.Recent[0].Upgrades) == 0 {
+					t.Errorf("the planner is told of the plans %+v", in.Recent)
+				}
+
+				// The quarter goes on. Scans come late, but none from before the upgrade.
+				post := func(token, what, id, body string, day int64, status int, code string) {
+					t.Helper()
+					g.want(g.post(token, what, id, fmt.Sprintf(body, day)), status, code)
+				}
+				empty := `{"day":%d,"packages":[]}`
+				post(scannerToken, "scans", "d3", empty, c.highest-1, 409, "stale_time")
+				post(opsToken, "changes", "d1", `{"day":%d,"criticality":5}`, c.highest+10, 200, "")
+				post(scannerToken, "scans", "d3", empty, c.highest-1, 409, "stale_time")
+				before()
+				post(scannerToken, "scans", "d2", empty, c.highest+1, 200, "") // late
+				post(c.feed, "amendments", "Q1", `{"day":%d,"severity":95}`, c.highest+10, 200, "")
+				post(c.feed, "withdrawal", "Q2", `{"day":%d}`, c.highest+10, 200, "")
+				post(team1, "acceptances", "", `{"deployment_id":"d1","advisory_id":"Q5","until":90,"day":%d}`, c.highest+10, 201, "")
+				before()
+				for _, again := range []func(){g.restart, g.reimport} {
+					again()
+					before()
+					post(scannerToken, "scans", "d3", empty, c.highest-1, 409, "stale_time")
+				}
 			})
 		}
 	}

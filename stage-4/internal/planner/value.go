@@ -19,6 +19,7 @@ type pair struct {
 	course     *course
 	own        [lookahead]float32     // cost of its open exposures by day while it is left alone
 	late       [newestTargets]float64 // see stillLate
+	chance     float64                // that an upgrade planned today does anything (chance.go)
 	heldBack   int                    // packages that require it and do not accept its newest release
 	freed      [newestTargets]float64 // later upgrades that moving to each target no longer holds back
 	value      [newestTargets]float64 // loss avoided by moving to each target today
@@ -111,25 +112,35 @@ func (p *pair) judge(f *future, scenarios, criticality int) {
 		if target > p.running.Release {
 			avoided := (left-p.course.moved[t])/float64(scenarios) - p.late[t] +
 				company*p.freed[t]*float64(p.course.price[later])
-			p.value[t] = avoided * float64(criticality)
+			p.value[t] = avoided * float64(criticality) * p.chance
 		}
 	}
 }
 
 // stillLate is what the exposures that moving to the target does not close cost more than its
-// course says, for criticality 1: the course takes them as new, though they may be overdue.
+// course says, for criticality 1: the course takes them as new, though they may be overdue, or
+// accepted and cost nothing for now.
 func stillLate(today int64, o *outlook, f *future, pkg *Package, running *Running, target int) float64 {
 	sum := 0.0
 	for _, open := range running.Open {
 		if !pkg.Advisories[open.Advisory].Inside[target] {
 			continue
 		}
-		g := f.known[open.Advisory]
-		for s := max(open.FixBy-today+1, 0); s < fixWait; s++ {
+		g, back := f.known[open.Advisory], acceptedDays(&open, today)
+		for s := range min(back, fixWait) {
+			sum -= g.steady + g.rising*o.soon[s]
+		}
+		for s := max(open.FixBy-today+1, int64(back)); s < fixWait; s++ {
 			sum += (overdueFactor - 1) * (g.steady + g.rising*o.soon[s])
 		}
 	}
 	return sum
+}
+
+// acceptedDays is for how many days from today an exposure costs nothing because its risk is
+// accepted, within the days looked ahead.
+func acceptedDays(open *Open, today int64) int {
+	return int(min(max(open.AcceptedUntil-today+1, 0), lookahead))
 }
 
 // ownCost is what the pair's open exposures cost on each day while it is left alone, for
@@ -137,9 +148,9 @@ func stillLate(today int64, o *outlook, f *future, pkg *Package, running *Runnin
 func ownCost(today int64, o *outlook, f *future, running *Running) (own [lookahead]float32) {
 	var from [lookahead + 1]growth // what begins to count on each day
 	for _, open := range running.Open {
-		g := f.known[open.Advisory]
-		from[0].add(g, 1)
-		late := min(max(open.FixBy-today+1, 0), lookahead) // first overdue day from today
+		g, back := f.known[open.Advisory], acceptedDays(&open, today)
+		from[back].add(g, 1)
+		late := min(max(open.FixBy-today+1, int64(back)), lookahead) // first overdue day from today
 		from[late].add(g, overdueFactor-1)
 	}
 	var sum growth

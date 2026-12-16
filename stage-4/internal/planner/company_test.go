@@ -21,7 +21,7 @@ func libInput(newest rules.Requirement) *Input {
 	}
 	in.Deployments = []Deployment{{ID: "d", Criticality: 3,
 		Windows: [7]bool{true, true, true, true, true, true, true},
-		Running: []Running{{Package: 0, Open: []Open{{Advisory: 0, Opened: 35, FixBy: 42}}},
+		Running: []Running{{Package: 0, Open: []Open{{Advisory: 0, Opened: 35, FixBy: 42, AcceptedUntil: -1}}},
 			{Package: 1}}}}
 	return in
 }

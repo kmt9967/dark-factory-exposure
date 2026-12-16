@@ -47,7 +47,7 @@ func worst(used, slots int, shared bool, requires string) *Input {
 		requireEach(in, 1, 1)
 	}
 	for d := 0; d < 300; d++ {
-		dep := Deployment{ID: fmt.Sprintf("d%03d", d), Criticality: 1 + d%5}
+		dep := Deployment{ID: fmt.Sprintf("d%03d", d), Criticality: 1 + d%5, Team: d % 20, LastScan: 92}
 		for w := range dep.Windows {
 			dep.Windows[w] = w == 2 || d>>w&1 == 1 // day 100 is in all of them
 		}
@@ -60,12 +60,22 @@ func worst(used, slots int, shared bool, requires string) *Input {
 			run := Running{Package: p, Release: (d * 13) % max(1, releases-4)}
 			for a := range in.Packages[p].Advisories {
 				if in.Packages[p].Advisories[a].Inside[run.Release] {
-					run.Open = append(run.Open, Open{Advisory: a, Opened: 50, FixBy: int64(80 + a%60)})
+					run.Open = append(run.Open, Open{Advisory: a, Opened: 50, FixBy: int64(80 + a%60), AcceptedUntil: -1})
 				}
 			}
 			dep.Running = append(dep.Running, run)
 		}
 		in.Deployments = append(in.Deployments, dep)
+	}
+	for day := in.Day - recentDays; day < in.Day; day++ { // every plan asked for everything
+		plan := rules.DayPlan{Day: day}
+		for d := range in.Deployments {
+			for _, r := range in.Deployments[d].Running {
+				plan.Upgrades = append(plan.Upgrades, Upgrade{Deployment: d, Package: r.Package,
+					Release: r.Release + int(day)%2})
+			}
+		}
+		in.Recent = append(in.Recent, plan)
 	}
 	return in
 }

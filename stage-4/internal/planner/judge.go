@@ -28,6 +28,13 @@ type judged struct {
 // is worth, and with that the prices of the next slots are corrected.
 func judgeAll(in *Input, o *outlook, newest [][]int) []judged {
 	packages := listPairs(in, newest)
+	chances := learnChances(in)
+	for p := range packages {
+		for i := range packages[p].pairs {
+			j := &packages[p].pairs[i]
+			j.chance = chances.of(in, j.deployment, p)
+		}
+	}
 	prices := o.learnPrices(in, newest)
 	units := 1.0
 	for p := range packages {

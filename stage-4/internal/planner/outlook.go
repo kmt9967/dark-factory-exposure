@@ -109,6 +109,9 @@ func (o *outlook) learnExploitDelay(in *Input) {
 	for p := range in.Packages {
 		for a := range in.Packages[p].Advisories {
 			adv := &in.Packages[p].Advisories[a]
+			if adv.Withdrawn {
+				continue
+			}
 			if adv.Exploited >= 0 {
 				waited += float64(adv.Exploited - adv.Published)
 				seen++

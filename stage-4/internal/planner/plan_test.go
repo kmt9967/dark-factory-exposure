@@ -55,14 +55,43 @@ func randomInput(rng *rand.Rand) *Input {
 			for a := range pkg.Advisories {
 				if pkg.Advisories[a].Inside[run.Release] {
 					opened := pkg.Advisories[a].Published
-					run.Open = append(run.Open, Open{Advisory: a, Opened: opened, FixBy: opened + 30})
+					run.Open = append(run.Open, Open{Advisory: a, Opened: opened, FixBy: opened + 30, AcceptedUntil: -1})
 				}
 			}
 			dep.Running = append(dep.Running, run)
 		}
 		in.Deployments = append(in.Deployments, dep)
 	}
+	tellAtRandom(rng, in)
 	return in
+}
+
+// tellAtRandom adds teams, accepted risk, late scans and plans of the last days.
+func tellAtRandom(rng *rand.Rand, in *Input) {
+	for lag := range in.ScanLags {
+		in.ScanLags[lag] = rng.Intn(40)
+	}
+	for d := range in.Deployments {
+		dep := &in.Deployments[d]
+		dep.Team, dep.LastScan = rng.Intn(3), in.Day-int64(rng.Intn(20))
+		for r := range dep.Running {
+			for o := range dep.Running[r].Open {
+				if rng.Intn(3) == 0 {
+					dep.Running[r].Open[o].AcceptedUntil = in.Day + int64(rng.Intn(60)) - 20
+				}
+			}
+		}
+	}
+	for ago := int64(rng.Intn(15)); ago > 0 && len(in.Deployments) > 0; ago-- {
+		plan := rules.DayPlan{Day: in.Day - ago}
+		for n := rng.Intn(6); n > 0; n-- {
+			if p := rng.Intn(len(in.Packages)); len(in.Packages[p].Releases) > 0 {
+				plan.Upgrades = append(plan.Upgrades, Upgrade{Deployment: rng.Intn(len(in.Deployments)),
+					Package: p, Release: rng.Intn(len(in.Packages[p].Releases))})
+			}
+		}
+		in.Recent = append(in.Recent, plan)
+	}
 }
 
 // requireAtRandom gives some releases requirements, also ones that never hold.

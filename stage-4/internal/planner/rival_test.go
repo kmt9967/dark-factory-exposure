@@ -37,7 +37,7 @@ func family(size, hosts, slots int) *Input {
 			Windows: [7]bool{true, true, true, true, true, true, true}}
 		for p := range size {
 			dep.Running = append(dep.Running, Running{Package: p, Release: 3,
-				Open: []Open{{Advisory: 0, Opened: 5, FixBy: 35}}})
+				Open: []Open{{Advisory: 0, Opened: 5, FixBy: 35, AcceptedUntil: -1}}})
 		}
 		in.Deployments = append(in.Deployments, dep)
 	}

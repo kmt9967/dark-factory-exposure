@@ -24,7 +24,7 @@ func bundleInput(slots, deployments int) *Input {
 		in.Deployments = append(in.Deployments, Deployment{ID: string(rune('a' + d)), Criticality: 3,
 			Windows: [7]bool{true, true, true, true, true, true, true},
 			Running: []Running{{Package: 0},
-				{Package: 1, Open: []Open{{Advisory: 0, Opened: 5, FixBy: 12}}}, {Package: 2}}})
+				{Package: 1, Open: []Open{{Advisory: 0, Opened: 5, FixBy: 12, AcceptedUntil: -1}}}, {Package: 2}}})
 	}
 	return in
 }

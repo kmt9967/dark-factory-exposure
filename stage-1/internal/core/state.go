@@ -26,6 +26,10 @@ type state struct {
 
 	planned map[int64]struct{} // the days that have a plan
 	answers map[answerKey]answer
+
+	// Memory that plannerInput uses again for every plan.
+	planRunning []planner.Running
+	planOpen    []planner.Open
 }
 
 // caller names who makes a request, independent of the token it uses.
@@ -81,7 +85,8 @@ type pkg struct {
 
 	// forPlanner is the package as the planner sees it, or nil when that is out of date. Only
 	// the one request being decided may touch it.
-	forPlanner *planner.Package
+	forPlanner  *planner.Package
+	insideCells []bool // the memory of forPlanner's Inside
 }
 
 type release struct {

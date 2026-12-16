@@ -58,9 +58,12 @@ func (s *state) plannerInput(day int64, slots int) *planner.Input {
 		runs += len(d.running)
 		exposures += len(d.exposures)
 	}
-	// One array for each kind instead of thousands of small ones: this runs for every plan.
-	allRunning := make([]planner.Running, runs)
-	allOpen := make([]planner.Open, exposures)
+	// One array for each kind, and the same ones for every plan: at the largest size they take
+	// megabytes, and clearing new ones would be most of the work. Only one plan is made at a
+	// time, and the planner keeps nothing of its input.
+	s.planRunning = resized(s.planRunning, runs)
+	s.planOpen = resized(s.planOpen, exposures)
+	allRunning, allOpen := s.planRunning, s.planOpen
 	for i, d := range s.deployments {
 		in.Deployments[i] = d.plannerView(allRunning[:len(d.running):len(d.running)],
 			allOpen[:len(d.exposures)])
@@ -68,6 +71,15 @@ func (s *state) plannerInput(day int64, slots int) *planner.Input {
 		allOpen = allOpen[len(d.exposures):]
 	}
 	return in
+}
+
+// resized returns a slice of n elements, in the memory of old when that is large enough. The
+// elements may hold old values.
+func resized[T any](old []T, n int) []T {
+	if cap(old) < n {
+		return make([]T, n)
+	}
+	return old[:n]
 }
 
 // plannerView fills running and open, which have exactly the room the deployment needs.
@@ -133,7 +145,9 @@ func (p *pkg) plannerView() *planner.Package {
 // are in order, so each range is one stretch of them.
 func (p *pkg) releasesInside() [][]bool {
 	width := len(p.releases)
-	cells := make([]bool, width*(len(p.advisories)+1))
+	p.insideCells = resized(p.insideCells, width*(len(p.advisories)+1))
+	cells := p.insideCells
+	clear(cells)
 	yes := cells[width*len(p.advisories):] // copying a stretch of these is faster than a loop
 	for i := range yes {
 		yes[i] = true

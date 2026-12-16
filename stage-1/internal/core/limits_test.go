@@ -34,7 +34,7 @@ const (
 
 // clock collects how long each kind of operation took.
 type clock struct {
-	t     *testing.T
+	t     testing.TB
 	names []string
 	took  map[string][]time.Duration
 }
@@ -185,14 +185,12 @@ func restartRaw(t *testing.T, doc []byte, summary string) {
 	g.s.Close()
 }
 
-// onePackageForAll is the worst input of a plan: all releases and advisories belong to one
-// package that every deployment runs, with 10 ranges each, so 180,000 exposures are open.
-func onePackageForAll(t *testing.T) {
-	c := &clock{t: t}
+// onePackageRig builds the state of onePackageForAll.
+func onePackageRig(t testing.TB, c *clock) *rig {
 	g := &rig{t: t, dir: t.TempDir()}
 	g.open()
 	g.reset(fullFleet())
-	text := func(r int) string { return fmt.Sprintf("1.%d.%d", r/50, r%50) }
+	text := minorPatch
 	for i := range fullReleases {
 		c.time("POST /releases", time.Second, func() { g.release("libz", 0, text((i*1009)%fullReleases)) })
 	}
@@ -208,6 +206,33 @@ func onePackageForAll(t *testing.T) {
 			g.adviseRange(fmt.Sprintf("ADV-%04d", i), "libz", strings.Join(ranges, ","), i%101, 0)
 		})
 	}
+	return g
+}
+
+func minorPatch(r int) string { return fmt.Sprintf("1.%d.%d", r/50, r%50) }
+
+// BenchmarkPlannerInput builds the planner's input at its largest, 180,000 open exposures.
+func BenchmarkPlannerInput(b *testing.B) {
+	g := onePackageRig(b, &clock{t: b})
+	defer g.s.Close()
+	for _, changed := range []bool{false, true} {
+		b.Run(fmt.Sprintf("changed=%v", changed), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if changed {
+					g.s.state.packageList[0].forPlanner = nil
+				}
+				g.s.state.plannerInput(1, 1000)
+			}
+		})
+	}
+}
+
+// onePackageForAll is the worst input of a plan: all releases and advisories belong to one
+// package that every deployment runs, with 10 ranges each, so 180,000 exposures are open.
+func onePackageForAll(t *testing.T) {
+	c := &clock{t: t}
+	g := onePackageRig(t, c)
 	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken).Body, memory())
 
 	for day := range 20 {
@@ -226,7 +251,7 @@ func onePackageForAll(t *testing.T) {
 		c.time("POST /plans, 1,000 slots", time.Second, func() { g.planned(fmt.Sprintf(`{"day":%d,"slots":1000}`, day)) })
 		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken) })
 		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
-		c.time("POST scans, 600 exposures", time.Second, func() { g.scan("d007", text(day%20), day) })
+		c.time("POST scans, 600 exposures", time.Second, func() { g.scan("d007", minorPatch(day%20), day) })
 	}
 
 	together := func(name string, call func(i int) wire.Response) {

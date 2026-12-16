@@ -10,12 +10,27 @@ import (
 // wantOn checks what was open at the end of a day, as "advisory opened_day version".
 func (g *rig) wantOn(day int64, want ...string) {
 	g.t.Helper()
+	g.wantAt(wire.Moment{AsOf: &day}, want)
+}
+
+// wantKnown checks the same as it was known on a day.
+func (g *rig) wantKnown(day, known int64, want ...string) {
+	g.t.Helper()
+	g.wantAt(wire.Moment{AsOf: &day, Known: &known}, want)
+}
+
+func (g *rig) wantAt(at wire.Moment, want []string) {
+	g.t.Helper()
 	var got []string
-	for _, e := range decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Moment: wire.Moment{AsOf: &day}})).Exposures {
+	for _, e := range decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Moment: at})).Exposures {
 		got = append(got, fmt.Sprintf("%s %d %s", e.AdvisoryID, e.OpenedDay, e.Version))
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
-		g.t.Errorf("end of day %d: %v, want %v", day, got, want)
+		known := "now"
+		if at.Known != nil {
+			known = fmt.Sprint("on day ", *at.Known)
+		}
+		g.t.Errorf("end of day %d, known %s: %v, want %v", *at.AsOf, known, got, want)
 	}
 }
 

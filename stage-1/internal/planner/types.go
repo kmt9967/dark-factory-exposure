@@ -8,7 +8,9 @@ package planner
 type Input struct {
 	Day         int64
 	Slots       int
-	Quick       bool // other requests are waiting: use the cheap path
+	PastSlots   int64 // sum of the slots of all earlier plans
+	PastPlans   int   // how many earlier plans there were
+	Quick       bool  // other requests are waiting: use the cheap path
 	Packages    []Package
 	Deployments []Deployment // in deployment_id order
 }

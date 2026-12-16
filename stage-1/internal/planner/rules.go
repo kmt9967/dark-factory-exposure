@@ -18,6 +18,19 @@ func weight(criticality int, a *Advisory, fixBy, day int64) int64 {
 	return w
 }
 
+// daysToFix is how many days after opening an exposure is due (specification §9).
+func daysToFix(severity int) int64 {
+	switch {
+	case severity >= 90:
+		return 7
+	case severity >= 70:
+		return 30
+	case severity >= 40:
+		return 90
+	}
+	return 180
+}
+
 // inWindow says whether the deployment may be upgraded on day.
 func inWindow(d *Deployment, day int64) bool { return d.Windows[day%7] }
 

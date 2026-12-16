@@ -321,7 +321,7 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 			if len(got)+len(rows) > 0 && !reflect.DeepEqual([]wire.ExposureView(got), rows) {
 				t.Fatalf("step %d, ecosystem %q:\ngot  %+v\nwant %+v", step, only, got, rows)
 			}
-			if got := decode[wire.SummaryView](g, g.s.Summary(opsToken)); got != sum {
+			if got := decode[wire.SummaryView](g, g.s.Summary(opsToken, nil, "")); got != sum {
 				t.Fatalf("step %d: %+v, want %+v", step, got, sum)
 			}
 		}

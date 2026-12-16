@@ -26,6 +26,7 @@ type event struct {
 	Plan      *planEvent      `json:"plan,omitempty"`
 	Yank      *yankEvent      `json:"yank,omitempty"`
 	Freeze    *freezeEvent    `json:"freeze,omitempty"`
+	Floor     *floorEvent     `json:"floor,omitempty"`
 }
 
 // packageRef names a package in an event.
@@ -50,6 +51,15 @@ func (r packageRef) name() (pkgName, error) {
 type resetEvent struct {
 	Tokens      []tokenGrant      `json:"tokens"`
 	Deployments []deploymentEntry `json:"deployments"`
+	// Past tells that every day since this reset can be read. Stages 1 and 2 of the service,
+	// which had no such reads, did not write it. What follows their resets has a floorEvent,
+	// written when this stage took it over.
+	Past bool `json:"past,omitempty"`
+}
+
+// floorEvent says that days before Day cannot be read.
+type floorEvent struct {
+	Day int64 `json:"day"`
 }
 
 // tokenGrant says which caller a token acts as.
@@ -70,8 +80,15 @@ type deploymentEntry struct {
 
 type releaseEvent struct {
 	packageRef
-	Version string `json:"version"`
-	Day     int64  `json:"day"`
+	Version  string         `json:"version"`
+	Day      int64          `json:"day"`
+	Requires []requireEntry `json:"requires,omitempty"`
+}
+
+// requireEntry is a requirement on a package of the release's ecosystem.
+type requireEntry struct {
+	Package string     `json:"package"`
+	Range   rangeEntry `json:"range"`
 }
 
 type advisoryEvent struct {
@@ -89,7 +106,7 @@ type rangeEntry struct {
 	Fixed      *string `json:"fixed"`
 }
 
-func storedRanges(ranges []version.Range) []rangeEntry {
+func storedRange(r version.Range) rangeEntry {
 	text := func(v *version.V) *string {
 		if v == nil {
 			return nil
@@ -97,14 +114,10 @@ func storedRanges(ranges []version.Range) []rangeEntry {
 		s := v.String()
 		return &s
 	}
-	stored := make([]rangeEntry, len(ranges))
-	for i, r := range ranges {
-		stored[i] = rangeEntry{text(r.Introduced), text(r.Fixed)}
-	}
-	return stored
+	return rangeEntry{text(r.Introduced), text(r.Fixed)}
 }
 
-func parseRanges(e version.Ecosystem, stored []rangeEntry) ([]version.Range, error) {
+func parseRange(e version.Ecosystem, stored rangeEntry) (version.Range, error) {
 	var problems error
 	parse := func(text *string) *version.V {
 		if text == nil {
@@ -114,11 +127,7 @@ func parseRanges(e version.Ecosystem, stored []rangeEntry) ([]version.Range, err
 		problems = errors.Join(problems, err)
 		return &v
 	}
-	ranges := make([]version.Range, len(stored))
-	for i, r := range stored {
-		ranges[i] = version.Range{Introduced: parse(r.Introduced), Fixed: parse(r.Fixed)}
-	}
-	return ranges, problems
+	return version.Range{Introduced: parse(stored.Introduced), Fixed: parse(stored.Fixed)}, problems
 }
 
 type exploitedEvent struct {

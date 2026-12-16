@@ -16,6 +16,7 @@ import (
 
 	"exposure/internal/core/journal"
 	"exposure/internal/planner"
+	"exposure/internal/rules"
 	"exposure/internal/wire"
 )
 
@@ -57,6 +58,12 @@ func Open(dir string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if r := s.state.takeOver(); r != nil {
+		if err := s.commit(r); err != nil {
+			s.journal.Close()
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -88,7 +95,7 @@ func (s *Service) answer(r *wire.Request) (answer wire.Response, readBody func()
 		s.deciding.Lock()
 		othersWait := s.plansWaiting.Add(-1) > 0
 		quick := othersWait || time.Since(arrived) > longWait
-		plan = func(in *planner.Input) []planner.Upgrade {
+		plan = func(in *rules.Input) []rules.Upgrade {
 			in.Quick = quick
 			return s.plan(in)
 		}
@@ -142,10 +149,11 @@ func (s *Service) commit(r *record) error {
 	return nil
 }
 
-// Deployment answers GET /deployments/{id}.
-func (s *Service) Deployment(token, id string) wire.Response {
+// Deployment answers GET /deployments/{id}. For the state at the end of an earlier day, asOf is
+// that day; problem is what is wrong with how it was written.
+func (s *Service) Deployment(token, id string, asOf *int64, problem string) wire.Response {
 	return read(s, func(st *state) (wire.DeploymentBody, *refusal) {
-		return st.showDeployment(token, id)
+		return st.showDeployment(token, id, asOf, problem)
 	})
 }
 
@@ -163,10 +171,10 @@ func (s *Service) Exposures(token string, q wire.ExposureQuery) wire.Response {
 	})
 }
 
-// Summary answers GET /summary.
-func (s *Service) Summary(token string) wire.Response {
+// Summary answers GET /summary, with asOf and problem as for Deployment.
+func (s *Service) Summary(token string, asOf *int64, problem string) wire.Response {
 	return read(s, func(st *state) (wire.SummaryView, *refusal) {
-		return st.summarize(token)
+		return st.summarize(token, asOf, problem)
 	})
 }
 

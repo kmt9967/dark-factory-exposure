@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"exposure/internal/planner"
+	"exposure/internal/rules"
 	"exposure/internal/wire"
 )
 
@@ -19,7 +19,7 @@ type ruling struct {
 }
 
 // propose is the planner as decide uses it; tests put other ones in its place.
-type propose func(*planner.Input) []planner.Upgrade
+type propose func(*rules.Input) []rules.Upgrade
 
 // decide answers a request without changing anything. It makes the checks of §4 in their order:
 // token, caller, path id, body, repeated key, stale day, and then what the request needs. The
@@ -131,8 +131,12 @@ func (s *state) publishRelease(b wire.Release) (*event, wire.Response, *refusal)
 	change := &event{Release: &releaseEvent{
 		packageRef: refTo(name), Version: version, Day: b.Day,
 	}}
+	for _, r := range b.Requires {
+		change.Release.Requires = append(change.Release.Requires, requireEntry{r.Package, storedRange(r.Range)})
+	}
 	return change, wire.JSON(201, wire.ReleaseBody{Release: wire.ReleaseView{
 		Ecosystem: b.Ecosystem, Package: b.Package, Version: version, Day: b.Day,
+		Requires: wire.Requirements(b.Requires),
 	}}), nil
 }
 
@@ -144,8 +148,12 @@ func (s *state) publishAdvisory(b wire.Advisory) (*event, wire.Response, *refusa
 		return nil, wire.Response{}, alreadyExists(b.ID)
 	}
 	name := pkgName{b.Ecosystem, b.Package}
+	ranges := make([]rangeEntry, len(b.Ranges))
+	for i, r := range b.Ranges {
+		ranges[i] = storedRange(r)
+	}
 	change := &event{Advisory: &advisoryEvent{
-		ID: b.ID, packageRef: refTo(name), Ranges: storedRanges(b.Ranges), Severity: b.Severity,
+		ID: b.ID, packageRef: refTo(name), Ranges: ranges, Severity: b.Severity,
 		Likelihood: b.Likelihood, Day: b.Day,
 	}}
 	return change, wire.JSON(201, wire.AdvisoryBody{Advisory: advisoryView(b.ID, name,
@@ -196,7 +204,7 @@ func (s *state) recordScan(id string, b wire.Scan) (*event, wire.Response, *refu
 		scan.Written = strings.Join(texts, " ")
 	}
 
-	view := s.deployment(id).view()
+	view := s.deployment(id).viewOn(s.day)
 	view.LastScanDay = &b.Day
 	view.Packages = views
 	return &event{Scan: scan}, wire.JSON(200, wire.DeploymentBody{Deployment: view}), nil
@@ -207,7 +215,7 @@ func (s *state) changeDeployment(id string, b wire.Change) (*event, wire.Respons
 		return nil, wire.Response{}, no
 	}
 	change := &changeEvent{Deployment: id, Day: b.Day, Windows: b.Windows}
-	view := s.deployment(id).view()
+	view := s.deployment(id).viewOn(s.day)
 	if b.Criticality != nil {
 		change.Criticality = *b.Criticality
 		view.Criticality = *b.Criticality

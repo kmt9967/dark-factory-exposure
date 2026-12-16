@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"exposure/internal/planner"
+	"exposure/internal/rules"
 	"exposure/internal/version"
 	"exposure/internal/wire"
 )
@@ -75,7 +75,7 @@ func (c *clock) print() {
 // planAndSplit times a plan request as a whole, and the core's share of it: all but the planner.
 func (c *clock) planAndSplit(g *rig, day int) {
 	plan, planning := g.s.plan, time.Duration(0)
-	g.s.plan = func(in *planner.Input) []planner.Upgrade {
+	g.s.plan = func(in *rules.Input) []rules.Upgrade {
 		start := time.Now()
 		defer func() { planning = time.Since(start) }()
 		return plan(in)
@@ -183,9 +183,9 @@ func fullQuarter(t *testing.T) {
 		}
 		c.time("POST /plans, 1,000 slots", time.Second, func() { g.planned(fmt.Sprintf(`{"day":%d,"slots":1000}`, day)) })
 		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
-		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken) })
+		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken, nil, "") })
 	}
-	summary := g.s.Summary(opsToken)
+	summary := g.s.Summary(opsToken, nil, "")
 	t.Logf("state: %s; memory: %s", summary.Body, memory())
 
 	var doc []byte
@@ -198,7 +198,7 @@ func fullQuarter(t *testing.T) {
 		}
 	})
 	c.time("export after import", time.Second, func() { g.s.Export() })
-	g.body(g.s.Summary(opsToken), 200, string(summary.Body))
+	g.body(g.s.Summary(opsToken, nil, ""), 200, string(summary.Body))
 	t.Logf("memory after import: %s", memory())
 	c.time("restart after import", 10*time.Second, g.restart)
 	g.s.Close()
@@ -236,7 +236,7 @@ func restartRaw(t *testing.T, doc []byte, summary string) {
 	} else {
 		t.Logf("start from the raw journal: %v; memory: %s", d, memory())
 	}
-	g.body(g.s.Summary(opsToken), 200, summary)
+	g.body(g.s.Summary(opsToken, nil, ""), 200, summary)
 	g.s.Close()
 }
 
@@ -286,14 +286,14 @@ func BenchmarkPlannerInput(b *testing.B) {
 func onePackageForAll(t *testing.T, e version.Ecosystem) {
 	c := &clock{t: t}
 	g := onePackageRig(t, c, e)
-	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken).Body, memory())
+	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, nil, "").Body, memory())
 
 	for day := range 20 {
 		c.time("input, package changed", time.Second, func() {
 			g.s.state.packages[0].forPlanner = nil
 			g.s.state.plannerInput(int64(day), 1000)
 		})
-		var in *planner.Input
+		var in *rules.Input
 		c.time("input", time.Second, func() { in = g.s.state.plannerInput(int64(day), 1000) })
 		lawful := g.s.plan(in)
 		c.time("check that finds nothing to repair", time.Second, func() { settle(in, lawful) })
@@ -303,13 +303,13 @@ func onePackageForAll(t *testing.T, e version.Ecosystem) {
 		in.Quick = false
 		c.time("planner, full", time.Second, func() { g.s.plan(in) })
 		c.planAndSplit(g, day)
-		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken) })
+		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken, nil, "") })
 		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
 		c.time("POST scans, 600 exposures", time.Second, func() { g.scanAll("d007", day, fmt.Sprintf("%s libz %s", e, longVersion(e, day%20, true))) })
 	}
 
 	burstOfPlans(c, g, 100)
-	together(c, "50 summaries at once", func(int) wire.Response { return g.s.Summary(opsToken) })
+	together(c, "50 summaries at once", func(int) wire.Response { return g.s.Summary(opsToken, nil, "") })
 	together(c, "50 exposure pages at once", func(i int) wire.Response {
 		return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AfterDeployment: fmt.Sprintf("d%03d", i%300), AfterAdvisory: "A"})
 	})
@@ -379,7 +379,7 @@ func samePackagesForAll(t *testing.T) {
 		g.adviseIn(string(ecosystem(p)), fmt.Sprintf("ADV-%04d", i), longName(p),
 			fmt.Sprintf(`{"introduced":null,"fixed":%q}`, longVersion(ecosystem(p), 50+(i*13)%50, false)), i%101, 0)
 	}
-	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken).Body, memory())
+	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, nil, "").Body, memory())
 	for day := 1; day <= 10; day++ {
 		c.planAndSplit(g, day)
 	}

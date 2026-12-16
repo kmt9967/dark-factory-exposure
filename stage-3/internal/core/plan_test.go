@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"exposure/internal/planner"
+	"exposure/internal/rules"
 	"exposure/internal/wire"
 )
 
@@ -32,11 +32,11 @@ func (g *rig) planned(body string) []wire.UpgradeView {
 }
 
 func TestPlanNamesWhatThePlannerChose(t *testing.T) {
-	g := planRig(t, func(in *planner.Input) []planner.Upgrade {
+	g := planRig(t, func(in *rules.Input) []rules.Upgrade {
 		if in.Slots == 0 {
 			return nil
 		}
-		return []planner.Upgrade{{Deployment: 2, Package: 0, Release: 2}} // d3, libz 1.2.0
+		return []rules.Upgrade{{Deployment: 2, Package: 0, Release: 2}} // d3, libz 1.2.0
 	})
 	want := []wire.UpgradeView{{DeploymentID: "d3", Ecosystem: "plain", Package: "libz", Version: "1.2.0"}}
 	if got := g.planned(`{"day":1,"slots":5}`); !reflect.DeepEqual(got, want) {
@@ -53,21 +53,21 @@ func TestPlanNamesWhatThePlannerChose(t *testing.T) {
 // A plan that breaks rule 3 or 4 never leaves the service, whatever the planner does.
 func TestUnlawfulPlansAreRepaired(t *testing.T) {
 	const d1, d2, d3, libz = 0, 1, 2, 0
-	u := func(d, p, r int) planner.Upgrade { return planner.Upgrade{Deployment: d, Package: p, Release: r} }
-	full := []planner.Upgrade{u(d2, libz, 2), u(d1, libz, 2), u(d3, libz, 2)}
+	u := func(d, p, r int) rules.Upgrade { return rules.Upgrade{Deployment: d, Package: p, Release: r} }
+	full := []rules.Upgrade{u(d2, libz, 2), u(d1, libz, 2), u(d3, libz, 2)}
 	for name, c := range map[string]struct {
 		day, slots int64
-		proposed   []planner.Upgrade
-		want       []planner.Upgrade
+		proposed   []rules.Upgrade
+		want       []rules.Upgrade
 	}{
-		"lawful stays":       {7, 3, []planner.Upgrade{u(d1, libz, 3), u(d3, libz, 2), u(d2, libz, 2)}, []planner.Upgrade{u(d1, libz, 3), u(d3, libz, 2), u(d2, libz, 2)}},
+		"lawful stays":       {7, 3, []rules.Upgrade{u(d1, libz, 3), u(d3, libz, 2), u(d2, libz, 2)}, []rules.Upgrade{u(d1, libz, 3), u(d3, libz, 2), u(d2, libz, 2)}},
 		"nothing":            {7, 9, nil, full},
-		"outside windows":    {1, 9, []planner.Upgrade{u(d1, libz, 2)}, full[2:]},
-		"too many":           {7, 1, []planner.Upgrade{u(d3, libz, 2), u(d2, libz, 2)}, []planner.Upgrade{u(d3, libz, 2)}},
-		"twice":              {7, 2, []planner.Upgrade{u(d3, libz, 2), u(d3, libz, 3)}, []planner.Upgrade{u(d3, libz, 2), u(d2, libz, 2)}},
-		"not newer":          {7, 1, []planner.Upgrade{u(d2, libz, 1)}, full[:1]},
-		"unknown indexes":    {7, 1, []planner.Upgrade{u(d2, libz, 4), u(3, 0, 2), u(-1, 0, 2), u(d2, 7, 1)}, full[:1]},
-		"useless but lawful": {7, 1, []planner.Upgrade{u(d1, libz, 1)}, []planner.Upgrade{u(d1, libz, 1)}},
+		"outside windows":    {1, 9, []rules.Upgrade{u(d1, libz, 2)}, full[2:]},
+		"too many":           {7, 1, []rules.Upgrade{u(d3, libz, 2), u(d2, libz, 2)}, []rules.Upgrade{u(d3, libz, 2)}},
+		"twice":              {7, 2, []rules.Upgrade{u(d3, libz, 2), u(d3, libz, 3)}, []rules.Upgrade{u(d3, libz, 2), u(d2, libz, 2)}},
+		"not newer":          {7, 1, []rules.Upgrade{u(d2, libz, 1)}, full[:1]},
+		"unknown indexes":    {7, 1, []rules.Upgrade{u(d2, libz, 4), u(3, 0, 2), u(-1, 0, 2), u(d2, 7, 1)}, full[:1]},
+		"useless but lawful": {7, 1, []rules.Upgrade{u(d1, libz, 1)}, []rules.Upgrade{u(d1, libz, 1)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := planRig(t, nil)
@@ -81,7 +81,7 @@ func TestUnlawfulPlansAreRepaired(t *testing.T) {
 			}
 		})
 	}
-	g := planRig(t, func(*planner.Input) []planner.Upgrade { panic("broken") })
+	g := planRig(t, func(*rules.Input) []rules.Upgrade { panic("broken") })
 	if got := g.planned(`{"day":7,"slots":9}`); len(got) != 3 || got[0].DeploymentID != "d2" {
 		t.Errorf("after a panic: %v", got)
 	}
@@ -89,7 +89,7 @@ func TestUnlawfulPlansAreRepaired(t *testing.T) {
 
 // What no release closes does not count as a wasted slot.
 func TestNothingToCloseLeavesSlotsFree(t *testing.T) {
-	g := planRig(t, func(*planner.Input) []planner.Upgrade { return nil })
+	g := planRig(t, func(*rules.Input) []rules.Upgrade { return nil })
 	g.adviseRange("A0", "libz", `{"introduced":null,"fixed":null}`, 100, 0)
 	for _, d := range []string{"d1", "d2", "d3"} {
 		g.scan(d, "1.2.0", 1)
@@ -100,8 +100,8 @@ func TestNothingToCloseLeavesSlotsFree(t *testing.T) {
 }
 
 func TestPlannerSeesTheState(t *testing.T) {
-	var in planner.Input
-	g := planRig(t, func(given *planner.Input) []planner.Upgrade { in = *given; return nil })
+	var in rules.Input
+	g := planRig(t, func(given *rules.Input) []rules.Upgrade { in = *given; return nil })
 	g.adviseRange("A0", "libz", `{"introduced":"1.1.0","fixed":"1.2.0"},{"introduced":"1.2.1","fixed":null}`, 90, 2)
 	g.flag("A0", 3)
 	g.want(g.post(opsToken, "changes", "d2", `{"day":4,"criticality":2,"windows":[4]}`), 200, "")
@@ -111,13 +111,13 @@ func TestPlannerSeesTheState(t *testing.T) {
 	if len(libz.Releases) != 5 || libz.Releases[3].Day != 5 || in.Day != 5 || in.Slots != 4 {
 		t.Errorf("input %+v", in)
 	}
-	wantA0 := planner.Advisory{ID: "A0", Severity: 90, Likelihood: 7, Published: 2, Exploited: 3,
+	wantA0 := rules.Advisory{ID: "A0", Severity: 90, Likelihood: 7, Published: 2, Exploited: 3,
 		Inside: []bool{false, true, false, true, true}}
 	if !reflect.DeepEqual(libz.Advisories[0], wantA0) || libz.Advisories[1].Exploited != -1 {
 		t.Errorf("advisories %+v", libz.Advisories)
 	}
-	want := planner.Deployment{ID: "d2", Criticality: 2, Windows: [7]bool{4: true}, LastScan: 0,
-		Running: []planner.Running{{Package: 0, Release: 1, Open: []planner.Open{
+	want := rules.Deployment{ID: "d2", Criticality: 2, Windows: [7]bool{4: true}, LastScan: 0,
+		Running: []rules.Running{{Package: 0, Release: 1, Open: []rules.Open{
 			{Advisory: 0, Opened: 2, FixBy: 9}, {Advisory: 1, Opened: 0, FixBy: 90}}}}}
 	if !reflect.DeepEqual(in.Deployments[1], want) {
 		t.Errorf("deployment %+v\nwant %+v", in.Deployments[1], want)
@@ -130,7 +130,7 @@ func TestPlansAreReplayedNotPlannedAgain(t *testing.T) {
 	first := g.postKey(opsToken, "plans", "", "p", `{"day":7,"slots":2}`)
 	check := func() {
 		t.Helper()
-		g.s.plan = func(*planner.Input) []planner.Upgrade { t.Error("planned again"); return nil }
+		g.s.plan = func(*rules.Input) []rules.Upgrade { t.Error("planned again"); return nil }
 		g.body(g.postKey(opsToken, "plans", "", "p", `{"day":7,"slots":2}`), 201, string(first.Body))
 		g.want(g.post(opsToken, "plans", "", `{"day":7,"slots":2}`), 409, "already_planned")
 	}
@@ -144,7 +144,7 @@ func TestPlansAreReplayedNotPlannedAgain(t *testing.T) {
 // The planner is told to be quick exactly when other plans wait, and reads go on meanwhile.
 func TestPlannerIsHurriedWhenPlansWait(t *testing.T) {
 	entered, leave := make(chan bool), make(chan bool)
-	g := planRig(t, func(in *planner.Input) []planner.Upgrade {
+	g := planRig(t, func(in *rules.Input) []rules.Upgrade {
 		entered <- in.Quick
 		<-leave
 		return nil
@@ -161,7 +161,7 @@ func TestPlannerIsHurriedWhenPlansWait(t *testing.T) {
 	if <-entered {
 		t.Error("hurried although nobody waits")
 	}
-	g.want(g.s.Summary(opsToken), 200, "") // would hang if a plan held up the reads
+	g.want(g.s.Summary(opsToken, nil, ""), 200, "") // would hang if a plan held up the reads
 	ask(11)
 	ask(11) // the same request again: only one of the two is planned
 	ask(11)
@@ -183,7 +183,7 @@ func TestPlannerKnowsThePastSlots(t *testing.T) {
 	plan := func(day, slots int, wantSlots [7]int64, wantPlans [7]int) {
 		t.Helper()
 		asked := false
-		g.s.plan = func(in *planner.Input) []planner.Upgrade {
+		g.s.plan = func(in *rules.Input) []rules.Upgrade {
 			asked = true
 			if in.PastSlots != wantSlots || in.PastPlans != wantPlans {
 				t.Errorf("day %d: %v slots in %v plans, want %v in %v", day, in.PastSlots, in.PastPlans, wantSlots, wantPlans)
@@ -222,19 +222,19 @@ func TestSlotsAreSharedByPackageAndVersion(t *testing.T) {
 		g.scanAll(d, 0, "crane libz 1.0.0", "heron libz 1.0.0", "plain libz 1.0.0")
 	}
 	const crane, heron, plain = 0, 1, 2
-	u := func(d, p, r int) planner.Upgrade { return planner.Upgrade{Deployment: d, Package: p, Release: r} }
-	everyHeron := []planner.Upgrade{u(0, heron, 1), u(1, heron, 1), u(2, heron, 1)}
+	u := func(d, p, r int) rules.Upgrade { return rules.Upgrade{Deployment: d, Package: p, Release: r} }
+	everyHeron := []rules.Upgrade{u(0, heron, 1), u(1, heron, 1), u(2, heron, 1)}
 	for name, c := range map[string]struct {
 		slots    int
-		proposed []planner.Upgrade
+		proposed []rules.Upgrade
 		want     int // how many of the proposed stay
 		added    int // how many follow, so that rule 4 holds
 	}{
 		"one version takes one slot":       {1, everyHeron, 3, 0},
-		"a second version takes another":   {1, []planner.Upgrade{u(0, heron, 1), u(1, heron, 2), u(2, heron, 1)}, 2, 0},
-		"another ecosystem takes another":  {1, []planner.Upgrade{u(0, heron, 1), u(0, crane, 1)}, 1, 0},
-		"plain takes one each":             {2, []planner.Upgrade{u(0, plain, 1), u(1, plain, 1), u(2, plain, 1)}, 2, 0},
-		"joining when full is allowed":     {2, append([]planner.Upgrade{u(0, plain, 1)}, everyHeron...), 4, 0},
+		"a second version takes another":   {1, []rules.Upgrade{u(0, heron, 1), u(1, heron, 2), u(2, heron, 1)}, 2, 0},
+		"another ecosystem takes another":  {1, []rules.Upgrade{u(0, heron, 1), u(0, crane, 1)}, 1, 0},
+		"plain takes one each":             {2, []rules.Upgrade{u(0, plain, 1), u(1, plain, 1), u(2, plain, 1)}, 2, 0},
+		"joining when full is allowed":     {2, append([]rules.Upgrade{u(0, plain, 1)}, everyHeron...), 4, 0},
 		"no slots allow nothing":           {0, everyHeron, 0, 0},
 		"a free slot must be used":         {2, everyHeron, 3, 1},
 		"all that can be closed is closed": {9, everyHeron, 3, 6},
@@ -258,9 +258,9 @@ func TestRepairsKnowFreezesAndYanks(t *testing.T) {
 	}
 	g.yank("heron", "libz", "2", 0)
 	g.want(g.post(opsToken, "freezes", "", `{"deployment_id":"d2","from":7,"until":7,"day":0}`), 201, "")
-	u := func(d, r int) planner.Upgrade { return planner.Upgrade{Deployment: d, Release: r} }
-	got, faults := settle(g.s.state.plannerInput(7, 5), []planner.Upgrade{u(0, 1), u(1, 2)})
-	if want := []planner.Upgrade{u(0, 2), u(2, 2)}; !reflect.DeepEqual(got, want) || len(faults) != 4 {
+	u := func(d, r int) rules.Upgrade { return rules.Upgrade{Deployment: d, Release: r} }
+	got, faults := settle(g.s.state.plannerInput(7, 5), []rules.Upgrade{u(0, 1), u(1, 2)})
+	if want := []rules.Upgrade{u(0, 2), u(2, 2)}; !reflect.DeepEqual(got, want) || len(faults) != 4 {
 		t.Errorf("%v, faults %v", got, faults)
 	}
 }
@@ -282,7 +282,7 @@ func TestPlannerSeesSharingYanksAndFreezes(t *testing.T) {
 	if want := []string{"z true [{0 false}]", "z false [{0 false}]", "a true [{0 true} {0 false}]"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("packages %v, want %v", got, want)
 	}
-	if want := []planner.Span{{From: 2, Until: 4}, {From: 9, Until: 9}}; !reflect.DeepEqual(in.Deployments[0].Frozen, want) {
+	if want := []rules.Span{{From: 2, Until: 4}, {From: 9, Until: 9}}; !reflect.DeepEqual(in.Deployments[0].Frozen, want) {
 		t.Errorf("frozen %v, want %v", in.Deployments[0].Frozen, want)
 	}
 }

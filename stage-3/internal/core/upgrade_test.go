@@ -65,11 +65,11 @@ func TestAnUpgradeFromStage1ContinuesTheQuarter(t *testing.T) {
 				return strings.ReplaceAll(s, `"package":`, `"ecosystem":"plain","package":`)
 			}
 			all := wire.ExposureQuery{Limit: 100}
-			g.body(g.s.Summary(opsToken), 200, q.Reads["/summary"])
+			g.body(g.s.Summary(opsToken, nil, ""), 200, q.Reads["/summary"])
 			g.body(g.s.Exposures(opsToken, all), 200, withEcosystem(q.Reads["/exposures"]))
 			g.body(g.s.Advisory(opsToken, "A1"), 200, withEcosystem(q.Reads["/advisories/A1"]))
 			for _, d := range []string{"d1", "d2", "d3"} {
-				g.body(g.s.Deployment(opsToken, d), 200, withEcosystem(q.Reads["/deployments/"+d]))
+				g.body(g.s.Deployment(opsToken, d, nil, ""), 200, withEcosystem(q.Reads["/deployments/"+d]))
 			}
 
 			// Answers are repeated byte for byte, so without an ecosystem. The feed and t1 have

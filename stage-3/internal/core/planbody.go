@@ -3,14 +3,14 @@ package core
 import (
 	"bytes"
 
-	"exposure/internal/planner"
+	"exposure/internal/rules"
 	"exposure/internal/wire"
 )
 
 // planBody renders the answer to a plan, byte for byte as wire.JSON renders a wire.PlanBody. A
 // plan can name 300 deployments and 1,000 releases in 9,000 upgrades, and while it is rendered
 // no other change is decided. So each name is rendered once, by wire, and then only repeated.
-func (s *state) planBody(b wire.Plan, upgrades []planner.Upgrade) *pieces {
+func (s *state) planBody(b wire.Plan, upgrades []rules.Upgrade) *pieces {
 	empty := rendered(wire.PlanBody{Plan: wire.PlanView{Day: b.Day, Slots: b.Slots}})
 	body := &pieces{order: make([]int, 0, 2+3*len(upgrades))}
 	if len(upgrades) == 0 {

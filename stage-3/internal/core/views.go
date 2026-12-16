@@ -7,18 +7,21 @@ import (
 
 // How the state is shown in answers.
 
-func (d *deployment) view() wire.DeploymentView {
-	packages := make([]wire.RunningView, len(d.running))
-	for i, r := range d.running {
-		p := r.release.pkg
-		packages[i] = wire.RunningView{
-			Ecosystem: p.ecosystem, Package: p.name, Version: r.version,
+// viewOn shows the deployment as it stood at the end of a day.
+func (d *deployment) viewOn(day int64) wire.DeploymentView {
+	set := d.settingsOn(day)
+	view := wire.DeploymentView{
+		ID: d.id, TeamID: d.team, Criticality: set.criticality, Windows: set.windows,
+	}
+	if scan, scanned := d.scanOn(day); scanned {
+		view.LastScanDay = &scan.day
+		for _, r := range scan.running {
+			view.Packages = append(view.Packages, wire.RunningView{
+				Ecosystem: r.release.pkg.ecosystem, Package: r.release.pkg.name, Version: r.version,
+			})
 		}
 	}
-	return wire.DeploymentView{
-		ID: d.id, TeamID: d.team, Criticality: d.criticality, Windows: d.windows,
-		Packages: packages, LastScanDay: d.lastScan,
-	}
+	return view
 }
 
 func (a *advisory) view() wire.AdvisoryView {
@@ -34,11 +37,13 @@ func advisoryView(id string, pkg pkgName, ranges []version.Range, severity, like
 	}
 }
 
-func (d *deployment) exposureView(e *exposure, day int64) wire.ExposureView {
+// viewOn shows the exposure as it stood at the end of a day, when the deployment ran the given
+// packages and via were the top-level ones that each of them comes from.
+func (e *exposure) viewOn(day int64, deployment string, runs []running, via [][]string) wire.ExposureView {
 	p := e.advisory.pkg
 	return wire.ExposureView{
-		DeploymentID: d.id, AdvisoryID: e.advisory.id, Ecosystem: p.ecosystem, Package: p.name,
-		Version: d.running[e.slot].version, OpenedDay: e.opened, FixBy: e.fixBy,
-		Exploited: e.advisory.exploitedDay != nil, Overdue: isOverdue(e.fixBy, day),
+		DeploymentID: deployment, AdvisoryID: e.advisory.id, Ecosystem: p.ecosystem, Package: p.name,
+		Version: runs[e.slot].version, Via: via[e.slot], OpenedDay: e.opened, FixBy: e.fixBy,
+		Exploited: e.advisory.exploitedBy(day), Overdue: isOverdue(e.fixBy, day),
 	}
 }

@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"slices"
 
-	"exposure/internal/planner"
+	"exposure/internal/rules"
 )
 
 // settle holds a proposed plan to rules 3 and 4 of §1. It drops every upgrade that rule 3 does
 // not allow, and goes on with the starting policy (§14) where rule 4 does not let a slot stay
 // free. It returns what it had to correct; a lawful proposal comes back as it is.
-func settle(in *planner.Input, proposed []planner.Upgrade) (plan []planner.Upgrade, faults []string) {
+func settle(in *rules.Input, proposed []rules.Upgrade) (plan []rules.Upgrade, faults []string) {
 	d := newDraft(in, len(proposed))
 	for _, u := range proposed {
 		if problem := d.unlawful(u); problem != "" {
@@ -32,8 +32,8 @@ func settle(in *planner.Input, proposed []planner.Upgrade) (plan []planner.Upgra
 
 // draft is a plan in the making. All its upgrades are allowed by rule 3.
 type draft struct {
-	in       *planner.Input
-	upgrades []planner.Upgrade
+	in       *rules.Input
+	upgrades []rules.Upgrade
 	slots    int // that the upgrades take
 
 	// A plan can hold thousands of upgrades and waiting requests pay for each, so these are
@@ -42,9 +42,9 @@ type draft struct {
 	targets [][]bool // by package and release: the ones that other upgrades may join; nil for none
 }
 
-func newDraft(in *planner.Input, size int) *draft {
+func newDraft(in *rules.Input, size int) *draft {
 	return &draft{
-		in: in, upgrades: make([]planner.Upgrade, 0, size),
+		in: in, upgrades: make([]rules.Upgrade, 0, size),
 		planned: make([]bool, len(in.Deployments)*len(in.Packages)),
 		targets: make([][]bool, len(in.Packages)),
 	}
@@ -53,7 +53,7 @@ func newDraft(in *planner.Input, size int) *draft {
 // pair is the place in planned of a package on a deployment.
 func (d *draft) pair(deployment, pkg int) int { return deployment*len(d.in.Packages) + pkg }
 
-func (d *draft) add(u planner.Upgrade) {
+func (d *draft) add(u rules.Upgrade) {
 	d.slots += d.cost(u)
 	d.planned[d.pair(u.Deployment, u.Package)] = true
 	if p := &d.in.Packages[u.Package]; p.Shared {
@@ -66,7 +66,7 @@ func (d *draft) add(u planner.Upgrade) {
 }
 
 // cost is how many more slots the plan takes with the upgrade.
-func (d *draft) cost(u planner.Upgrade) int {
+func (d *draft) cost(u rules.Upgrade) int {
 	if t := d.targets[u.Package]; t != nil && t[u.Release] {
 		return 0
 	}
@@ -74,7 +74,7 @@ func (d *draft) cost(u planner.Upgrade) int {
 }
 
 // unlawful says why rule 3 does not allow to add the upgrade, or "".
-func (d *draft) unlawful(u planner.Upgrade) string {
+func (d *draft) unlawful(u rules.Upgrade) string {
 	if u.Deployment < 0 || u.Deployment >= len(d.in.Deployments) {
 		return "no such deployment"
 	}
@@ -82,7 +82,7 @@ func (d *draft) unlawful(u planner.Upgrade) string {
 		return "the deployment is frozen or the day is not in its windows"
 	}
 	runs := d.in.Deployments[u.Deployment].Running
-	i := slices.IndexFunc(runs, func(r planner.Running) bool { return r.Package == u.Package })
+	i := slices.IndexFunc(runs, func(r rules.Running) bool { return r.Package == u.Package })
 	switch {
 	case i < 0:
 		return "the deployment does not run the package"
@@ -101,8 +101,8 @@ func (d *draft) unlawful(u planner.Upgrade) string {
 }
 
 // mayUpgrade tells whether a plan for the day may upgrade the deployment at all.
-func mayUpgrade(d *planner.Deployment, day int64) bool {
-	return d.Windows[weekday(day)] && !slices.ContainsFunc(d.Frozen, func(s planner.Span) bool {
+func mayUpgrade(d *rules.Deployment, day int64) bool {
+	return d.Windows[weekday(day)] && !slices.ContainsFunc(d.Frozen, func(s rules.Span) bool {
 		return span{s.From, s.Until}.includes(day)
 	})
 }
@@ -114,7 +114,7 @@ func (d *draft) wastesSlots() bool {
 		return false
 	}
 	wasted := false
-	d.eachClosable(func(int, *planner.Running, *planner.Open) bool {
+	d.eachClosable(func(int, *rules.Running, *rules.Open) bool {
 		wasted = true
 		return false
 	})
@@ -123,7 +123,7 @@ func (d *draft) wastesSlots() bool {
 
 // eachClosable calls visit with every open exposure that an upgrade could still close, until
 // visit returns false. Whether a slot is left for it is not considered.
-func (d *draft) eachClosable(visit func(deployment int, r *planner.Running, o *planner.Open) bool) {
+func (d *draft) eachClosable(visit func(deployment int, r *rules.Running, o *rules.Open) bool) {
 	newest := newestClosing(d.in.Packages)
 	for i := range d.in.Deployments {
 		deployment := &d.in.Deployments[i]
@@ -150,12 +150,12 @@ func (d *draft) eachClosable(visit func(deployment int, r *planner.Running, o *p
 func (d *draft) fill() {
 	type candidate struct {
 		deployment int
-		running    *planner.Running
-		advisory   *planner.Advisory
+		running    *rules.Running
+		advisory   *rules.Advisory
 		weight     int64
 	}
 	var found []candidate
-	d.eachClosable(func(i int, r *planner.Running, o *planner.Open) bool {
+	d.eachClosable(func(i int, r *rules.Running, o *rules.Open) bool {
 		a := &d.in.Packages[r.Package].Advisories[o.Advisory]
 		found = append(found, candidate{i, r, a, weight(d.in.Deployments[i].Criticality,
 			a.Severity, a.Exploited >= 0, isOverdue(o.FixBy, d.in.Day))})
@@ -177,19 +177,19 @@ func (d *draft) fill() {
 		for !closes(&d.in.Packages[pkg], c.advisory, release) {
 			release++
 		}
-		d.add(planner.Upgrade{Deployment: c.deployment, Package: pkg, Release: release})
+		d.add(rules.Upgrade{Deployment: c.deployment, Package: pkg, Release: release})
 	}
 }
 
 // closes tells whether a plan may move to the release to close an exposure to the advisory.
-func closes(p *planner.Package, a *planner.Advisory, release int) bool {
+func closes(p *rules.Package, a *rules.Advisory, release int) bool {
 	return !a.Inside[release] && !p.Releases[release].Yanked
 }
 
 // newestClosing returns for every package and advisory the newest release that closes an
 // exposure to the advisory, or -1. Some upgrade closes an exposure exactly when this release is
 // newer than what runs.
-func newestClosing(packages []planner.Package) [][]int {
+func newestClosing(packages []rules.Package) [][]int {
 	newest := make([][]int, len(packages))
 	for p := range packages {
 		newest[p] = make([]int, len(packages[p].Advisories))

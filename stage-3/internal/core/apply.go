@@ -65,6 +65,9 @@ func (s *state) applyEvent(e *event) error {
 	case e.Freeze != nil:
 		s.day = e.Freeze.Day
 		return s.applyFreeze(e.Freeze)
+	case e.Floor != nil:
+		s.floor, s.pastKnown = e.Floor.Day, true
+		return nil
 	default:
 		return errors.New("an event of no known kind")
 	}
@@ -85,10 +88,12 @@ func (s *state) applyReset(e *resetEvent) error {
 			return fmt.Errorf("deployment %q has no team", d.ID)
 		}
 		s.deployments = append(s.deployments, &deployment{
-			id: d.ID, team: d.Team, criticality: d.Criticality, windows: d.Windows,
+			id: d.ID, team: d.Team,
+			settings: []settings{{criticality: d.Criticality, windows: d.Windows}},
 		})
 	}
 	slices.SortFunc(s.deployments, func(a, b *deployment) int { return cmp.Compare(a.id, b.id) })
+	s.pastKnown = e.Past
 	return nil
 }
 
@@ -108,18 +113,19 @@ func (s *state) grant(g *tokenGrant) error {
 	return nil
 }
 
-// touch returns the package, new or known, and marks the planner's view of it as out of date.
-func (s *state) touch(name pkgName) *pkg {
+// pkg returns the package, new or known.
+func (s *state) pkg(name pkgName) *pkg {
 	at, known := s.findPackage(name)
 	if !known {
 		s.packages = slices.Insert(s.packages, at, &pkg{pkgName: name})
 		for i := at; i < len(s.packages); i++ {
 			s.packages[i].index = i
 		}
+		for _, p := range s.packages { // their requirements name packages by index
+			p.forPlanner = nil
+		}
 	}
-	p := s.packages[at]
-	p.forPlanner = nil
-	return p
+	return s.packages[at]
 }
 
 func (s *state) applyRelease(e *releaseEvent) error {
@@ -131,7 +137,7 @@ func (s *state) applyRelease(e *releaseEvent) error {
 	if err != nil {
 		return fmt.Errorf("release of %s: %w", name, err)
 	}
-	p := s.touch(name)
+	p := s.pkg(name)
 	at, released := p.findRelease(v)
 	if released {
 		return fmt.Errorf("%s %s is released twice", name, v)
@@ -142,9 +148,23 @@ func (s *state) applyRelease(e *releaseEvent) error {
 		p.releases[i].index = i
 	}
 	for _, a := range p.advisories {
-		a.makeRoom(r)
+		for i := range a.stretches {
+			a.stretches[i].makeRoom(a.ranges[i], r)
+		}
 	}
+	for _, q := range p.requiredBy {
+		q.inside.makeRoom(q.wants, r)
+		q.holder.pkg.forPlanner = nil
+	}
+	p.forPlanner = nil
 	s.released = append(s.released, r)
+	for _, entry := range e.Requires {
+		wants, err := parseRange(name.ecosystem, entry.Range)
+		if err != nil {
+			return fmt.Errorf("%s %s requires %q: %w", name, v, entry.Package, err)
+		}
+		r.require(s.pkg(pkgName{name.ecosystem, entry.Package}), wants)
+	}
 	return nil
 }
 
@@ -156,14 +176,16 @@ func (s *state) applyAdvisory(e *advisoryEvent) error {
 	if err != nil {
 		return err
 	}
-	ranges, err := parseRanges(name.ecosystem, e.Ranges)
-	if err != nil {
-		return fmt.Errorf("advisory %q: %w", e.ID, err)
+	ranges := make([]version.Range, len(e.Ranges))
+	for i, stored := range e.Ranges {
+		if ranges[i], err = parseRange(name.ecosystem, stored); err != nil {
+			return fmt.Errorf("advisory %q: %w", e.ID, err)
+		}
 	}
-	p := s.touch(name)
+	p := s.pkg(name)
 	a := &advisory{
-		id: e.ID, pkg: p, ranges: ranges, severity: e.Severity, likelihood: e.Likelihood,
-		published: e.Day,
+		id: e.ID, pkg: p, number: int32(len(s.published)), ranges: ranges, severity: e.Severity,
+		likelihood: e.Likelihood, published: e.Day,
 	}
 	for _, r := range ranges {
 		a.stretches = append(a.stretches, p.stretchOf(r))
@@ -173,7 +195,9 @@ func (s *state) applyAdvisory(e *advisoryEvent) error {
 	for i := at; i < len(p.advisories); i++ {
 		p.advisories[i].index = i
 	}
+	p.forPlanner = nil
 	s.advisories[a.id] = a
+	s.published = append(s.published, a)
 	for _, d := range s.deployments {
 		d.expose(a)
 	}
@@ -202,6 +226,7 @@ func (s *state) applyScan(e *scanEvent) error {
 			return fmt.Errorf("a scan of %d packages with %d texts", len(e.Releases), len(written))
 		}
 	}
+	before := d.running()
 	runs := make([]running, len(e.Releases))
 	for i, number := range e.Releases {
 		r, err := s.releaseNumber(number)
@@ -212,9 +237,15 @@ func (s *state) applyScan(e *scanEvent) error {
 		if written != nil && written[i] != "" {
 			runs[i].version = written[i]
 		}
+		if i < len(before) && runs[i].version == before[i].version {
+			runs[i].version = before[i].version // the same text once, however many scans give it
+		}
 		if i > 0 && runs[i-1].release.pkg.index >= r.pkg.index {
 			return errors.New("the packages of a scan are not in order")
 		}
+	}
+	if slices.Equal(runs, before) {
+		runs = before
 	}
 	d.rescan(runs, e.Day)
 	return nil
@@ -251,11 +282,14 @@ func (s *state) applyChange(e *changeEvent) error {
 	if d == nil {
 		return fmt.Errorf("unknown deployment %q", e.Deployment)
 	}
+	now := d.settingsOn(e.Day)
+	now.day = e.Day
 	if e.Criticality != 0 {
-		d.criticality = e.Criticality
+		now.criticality = e.Criticality
 	}
 	if len(e.Windows) > 0 {
-		d.windows = e.Windows
+		now.windows = e.Windows
 	}
+	d.settings = put(d.settings, (*settings).from, now)
 	return nil
 }

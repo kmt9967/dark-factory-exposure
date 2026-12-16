@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"exposure/internal/planner"
+	"exposure/internal/rules"
 	"exposure/internal/version"
 	"exposure/internal/wire"
 )
@@ -34,10 +34,10 @@ func TestPlanBodyIsWhatWireRenders(t *testing.T) {
 	random := rand.New(rand.NewPCG(1, 2))
 	for _, size := range []int{0, 1, 2, 50} {
 		request := wire.Plan{Day: 12, Slots: 1000}
-		var upgrades []planner.Upgrade
+		var upgrades []rules.Upgrade
 		var views []wire.UpgradeView
 		for range size {
-			u := planner.Upgrade{Deployment: random.IntN(len(s.deployments)),
+			u := rules.Upgrade{Deployment: random.IntN(len(s.deployments)),
 				Package: random.IntN(len(s.packages)), Release: random.IntN(3)}
 			p := s.packages[u.Package]
 			upgrades = append(upgrades, u)

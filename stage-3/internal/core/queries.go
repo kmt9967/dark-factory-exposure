@@ -9,8 +9,23 @@ import (
 
 // The reads. Each makes its checks in the order of §4 and returns a view or a refusal.
 
+// dayRead returns the day a read is about: the highest accepted one, or the earlier one it asks
+// for (stage 3, "Reading the past"). problem is what is wrong with how that was written.
+func (s *state) dayRead(asOf *int64, problem string) (int64, *refusal) {
+	switch {
+	case problem != "":
+		return 0, refuse(422, wire.CodeValidationFailed, problem)
+	case asOf == nil:
+		return s.day, nil
+	case *asOf < s.floor || *asOf > s.day:
+		return 0, outOfReach(s.floor, s.day)
+	default:
+		return *asOf, nil
+	}
+}
+
 // showDeployment is GET /deployments/{id}.
-func (s *state) showDeployment(token, id string) (wire.DeploymentBody, *refusal) {
+func (s *state) showDeployment(token, id string, asOf *int64, problem string) (wire.DeploymentBody, *refusal) {
 	who, no := s.reader(token)
 	if no != nil {
 		return wire.DeploymentBody{}, no
@@ -19,7 +34,11 @@ func (s *state) showDeployment(token, id string) (wire.DeploymentBody, *refusal)
 	if d == nil {
 		return wire.DeploymentBody{}, unknownDeployment(id)
 	}
-	return wire.DeploymentBody{Deployment: d.view()}, nil
+	day, no := s.dayRead(asOf, problem)
+	if no != nil {
+		return wire.DeploymentBody{}, no
+	}
+	return wire.DeploymentBody{Deployment: d.viewOn(day)}, nil
 }
 
 // showAdvisory is GET /advisories/{id}.
@@ -51,8 +70,9 @@ func (s *state) listExposures(token string, q wire.ExposureQuery) (wire.Exposure
 		}
 		deployments = []*deployment{d}
 	}
-	if q.Problem != "" {
-		return body, refuse(422, wire.CodeValidationFailed, q.Problem)
+	day, no := s.dayRead(q.AsOf, q.Problem)
+	if no != nil {
+		return body, no
 	}
 
 	first, _ := slices.BinarySearchFunc(deployments, q.AfterDeployment,
@@ -61,46 +81,54 @@ func (s *state) listExposures(token string, q wire.ExposureQuery) (wire.Exposure
 		if !who.maySee(d) {
 			continue
 		}
-		rows := d.exposures
+		scan, _ := d.scanOn(day)
+		rows := s.exposuresOn(d, day, scan.running, q.Ecosystem)
 		if d.id == q.AfterDeployment {
-			at, found := d.findExposure(q.AfterAdvisory)
+			at, found := findExposure(rows, q.AfterAdvisory)
 			if found {
 				at++
 			}
 			rows = rows[at:]
 		}
-		for i := range rows {
-			if q.Ecosystem != "" && rows[i].advisory.pkg.ecosystem != q.Ecosystem {
-				continue
+		if room := q.Limit - len(body.Exposures); len(rows) > room {
+			rows, body.HasMore = rows[:room], true
+		}
+		if len(rows) > 0 {
+			via := topLevel(scan.running)
+			for i := range rows {
+				body.Exposures = append(body.Exposures, rows[i].viewOn(day, d.id, scan.running, via))
 			}
-			if len(body.Exposures) == q.Limit {
-				body.HasMore = true
-				return body, nil
-			}
-			body.Exposures = append(body.Exposures, d.exposureView(&rows[i], s.day))
+		}
+		if body.HasMore {
+			break
 		}
 	}
 	return body, nil
 }
 
 // summarize is GET /summary.
-func (s *state) summarize(token string) (wire.SummaryView, *refusal) {
-	sum := wire.SummaryView{Day: s.day}
+func (s *state) summarize(token string, asOf *int64, problem string) (wire.SummaryView, *refusal) {
 	if no := s.opsOnly(token); no != nil {
-		return sum, no
+		return wire.SummaryView{}, no
 	}
+	day, no := s.dayRead(asOf, problem)
+	if no != nil {
+		return wire.SummaryView{}, no
+	}
+	sum := wire.SummaryView{Day: day}
 	for _, d := range s.deployments {
-		sum.OpenExposures += len(d.exposures)
-		for i := range d.exposures {
-			e := &d.exposures[i]
-			if isOverdue(e.fixBy, s.day) {
+		criticality := d.settingsOn(day).criticality
+		s.eachOpen(d, day, func(a *advisory, opened int64) {
+			exploited, overdue := a.exploitedBy(day), isOverdue(fixBy(opened, a.severity), day)
+			sum.OpenExposures++
+			if overdue {
 				sum.Overdue++
 			}
-			if e.advisory.exploitedDay != nil {
+			if exploited {
 				sum.ExploitedOpen++
 			}
-			sum.Risk += d.weight(e, s.day)
-		}
+			sum.Risk += weight(criticality, a.severity, exploited, overdue)
+		})
 	}
 	return sum, nil
 }

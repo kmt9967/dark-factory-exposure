@@ -88,6 +88,11 @@ func alreadyPlanned(day int64) *refusal {
 	return refuse(409, "already_planned", fmt.Sprintf("day %d already has a plan", day))
 }
 
+func outOfReach(first, last int64) *refusal {
+	return refuse(422, wire.CodeValidationFailed,
+		fmt.Sprintf("as_of must be a day from %d to %d", first, last))
+}
+
 func storageFailed() *refusal {
 	return refuse(503, wire.CodeUnavailable, "the change could not be stored; nothing changed")
 }

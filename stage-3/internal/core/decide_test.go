@@ -65,14 +65,14 @@ func TestCallersMayDoOnlyTheirOwn(t *testing.T) {
 		{team1, 200, 404, 200, 403, 403},
 		{opsToken, 200, 200, 200, 404, 200},
 	} {
-		got := [5]int{status(g.s.Deployment(c.token, "d1")), status(g.s.Deployment(c.token, "d2")),
+		got := [5]int{status(g.s.Deployment(c.token, "d1", nil, "")), status(g.s.Deployment(c.token, "d2", nil, "")),
 			status(g.s.Exposures(c.token, q)), status(g.s.Advisory(c.token, "none")),
-			status(g.s.Summary(c.token))}
+			status(g.s.Summary(c.token, nil, ""))}
 		if want := [5]int{c.own, c.others, c.exposures, c.advisory, c.risk}; got != want {
 			t.Errorf("%s: %v, want %v", c.token, got, want)
 		}
 	}
-	g.want(g.s.Deployment(opsToken, "none"), 404, "not_found")
+	g.want(g.s.Deployment(opsToken, "none", nil, ""), 404, "not_found")
 }
 
 // §3: the highest day rises only with a 200 or 201, and the same day is not stale.
@@ -84,7 +84,7 @@ func TestOnlyAcceptedRequestsMoveTheDay(t *testing.T) {
 	g.want(g.post(opsToken, "tokens", "", `{"team_id":"t9","token":"x","day":92}`), 404, "not_found")
 	g.want(g.post(scannerToken, "scans", "none", `{"day":93,"packages":[]}`), 404, "not_found")
 	g.want(g.post(feedToken, "plans", "", `{"day":94,"slots":1}`), 403, "forbidden")
-	g.body(g.s.Summary(opsToken), 200, `{"day":5,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
+	g.body(g.s.Summary(opsToken, nil, ""), 200, `{"day":5,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
 	g.release("libz", 5, "1.0.1")
 	g.want(g.post(feedToken, "releases", "", `{"package":"libz","version":"1.0.2","day":4}`), 409, "stale_time")
 }
@@ -93,7 +93,7 @@ func TestAnswersHaveTheSpecifiedForm(t *testing.T) {
 	g := newRig(t)
 	g.body(g.post(feedToken, "releases", "", release100), 201,
 		`{"release":{"ecosystem":"plain","package":"libz","version":"1.0.0","day":5}}`)
-	g.body(g.s.Deployment(team2, "d2"), 200, `{"deployment":{"deployment_id":"d2","team_id":"t2",`+
+	g.body(g.s.Deployment(team2, "d2", nil, ""), 200, `{"deployment":{"deployment_id":"d2","team_id":"t2",`+
 		`"criticality":5,"windows":[3,0],"packages":[],"last_scan_day":null}}`)
 	advisory := `{"advisory":{"advisory_id":"A1","ecosystem":"plain","package":"later","ranges":[{"introduced":null,"fixed":"1.2.0"}],` +
 		`"severity":75,"likelihood":120,"published_day":6,"exploited_day":%s}}`
@@ -109,7 +109,7 @@ func TestAnswersHaveTheSpecifiedForm(t *testing.T) {
 		{"package":"aaa","version":"2.0.0"}]}`), 200, fmt.Sprintf(scanned, 3, "[0]"))
 	g.body(g.post(opsToken, "changes", "d1", `{"day":11,"criticality":4}`), 200, fmt.Sprintf(scanned, 4, "[0]"))
 	g.body(g.post(opsToken, "changes", "d1", `{"day":11,"windows":[6,1]}`), 200, fmt.Sprintf(scanned, 4, "[6,1]"))
-	g.body(g.s.Deployment(team1, "d1"), 200, fmt.Sprintf(scanned, 4, "[6,1]"))
+	g.body(g.s.Deployment(team1, "d1", nil, ""), 200, fmt.Sprintf(scanned, 4, "[6,1]"))
 	g.body(g.post(opsToken, "tokens", "", `{"team_id":"t1","token":"n","day":12}`), 200, `{"token":{"team_id":"t1","day":12}}`)
 	g.body(g.post(opsToken, "tokens", "", `{"role":"feed","token":"m","day":12}`), 200, `{"token":{"role":"feed","day":12}}`)
 	g.body(g.post(opsToken, "plans", "", `{"day":12,"slots":3}`), 201, `{"plan":{"day":12,"slots":3,"upgrades":[]}}`)
@@ -129,8 +129,8 @@ func TestTokensAreReplacedAndNeverReused(t *testing.T) {
 		for _, taken := range []string{"feed-token", "feed-2", "team-1", "team-1b", "team-2", "ops-token"} {
 			g.want(give(fmt.Sprintf(`{"role":"scanner","token":%q,"day":5}`, taken)), 409, "token_taken")
 		}
-		g.want(g.s.Deployment(team1, "d1"), 401, "unauthenticated")
-		g.want(g.s.Deployment("team-1b", "d1"), 200, "")
+		g.want(g.s.Deployment(team1, "d1", nil, ""), 401, "unauthenticated")
+		g.want(g.s.Deployment("team-1b", "d1", nil, ""), 200, "")
 	}
 	check()
 	g.restart()
@@ -241,7 +241,7 @@ func TestAKeyUsedByManyAtOnceWorksOnce(t *testing.T) {
 		go func() {
 			defer all.Done()
 			got[i] = g.postKey(opsToken, "plans", "", "once", `{"day":3,"slots":2}`)
-			g.s.Summary(opsToken)
+			g.s.Summary(opsToken, nil, "")
 			g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 10})
 		}()
 	}

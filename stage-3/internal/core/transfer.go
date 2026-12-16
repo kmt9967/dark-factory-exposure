@@ -31,6 +31,7 @@ func resetOf(f wire.Fleet) *resetEvent {
 		return tokenGrant{Caller: who, Hash: hash[:]}
 	}
 	e := &resetEvent{
+		Past: true,
 		Tokens: []tokenGrant{
 			grant(feed, f.FeedToken), grant(scanner, f.ScannerToken), grant(ops, f.OpsToken),
 		},
@@ -58,7 +59,26 @@ func (s *Service) Import(doc []byte) error {
 	if err := journal.Replay(blocks, decodeRecord, fresh.apply); err != nil {
 		return fmt.Errorf("%w: %w", ErrDocument, err)
 	}
+	if r := fresh.takeOver(); r != nil {
+		head, err := encodeHead(r)
+		if err != nil {
+			return err
+		}
+		if err := fresh.apply(r, journal.Place{}); err != nil {
+			return err
+		}
+		blocks = append(blocks, journal.BlocksOf(head)...)
+	}
 	return s.replace(fresh, blocks)
+}
+
+// takeOver returns the record that has to follow what an earlier stage of the service stored, or
+// nil. After it, days before the highest one that stage has accepted cannot be read.
+func (s *state) takeOver() *record {
+	if s.pastKnown || len(s.current) == 0 { // the latter before the first reset
+		return nil
+	}
+	return &record{Event: &event{Floor: &floorEvent{Day: s.day}}}
 }
 
 // replace puts a complete state and the journal that leads to it in the place of the present

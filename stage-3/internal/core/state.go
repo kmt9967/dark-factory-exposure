@@ -7,13 +7,18 @@ import (
 	"strings"
 
 	"exposure/internal/core/journal"
-	"exposure/internal/planner"
+	"exposure/internal/rules"
 	"exposure/internal/version"
 )
 
 // state is everything the service knows. It changes only through apply; everything else reads.
 type state struct {
 	day int64 // the highest accepted day
+	// floor is the earliest day that can be read. It is above 0 after the service took over what
+	// an earlier stage had stored, which cannot be asked about days before that; pastKnown tells
+	// that nothing of the kind is still to be decided.
+	floor     int64
+	pastKnown bool
 
 	holders map[tokenHash]caller   // who acts with a token now
 	current map[caller]tokenHash   // the one token of each caller
@@ -24,6 +29,7 @@ type state struct {
 	packages    []*pkg        // in order of their names: pkg.index points here
 	released    []*release    // in the order they were accepted: release.number points here
 	advisories  map[string]*advisory
+	published   []*advisory // in the order they were accepted: advisory.number points here
 
 	planned map[int64]struct{} // the days that have a plan
 	// How many plans there are for each day of the week, and their slots together.
@@ -32,8 +38,8 @@ type state struct {
 	answers   map[answerKey]answer
 
 	// Memory that plannerInput uses again for every plan.
-	planRunning []planner.Running
-	planOpen    []planner.Open
+	planRunning []rules.Running
+	planOpen    []rules.Open
 }
 
 // caller names who makes a request, independent of the token it uses.
@@ -57,15 +63,15 @@ type tokenHash [sha256.Size]byte
 
 func hashToken(token string) tokenHash { return sha256.Sum256([]byte(token)) }
 
-// deployment is one deployment as its latest scan and changes left it.
+// deployment is one deployment, now and on the days before. See history.go for the latter.
 type deployment struct {
-	id, team    string
-	criticality int
-	windows     []int     // as given
-	running     []running // in package order
-	exposures   []exposure
-	freezes     []span
-	lastScan    *int64 // nil before the first scan
+	id, team  string
+	exposures []exposure // open now
+	freezes   []span
+
+	settings []settings // at least the reset's
+	scans    []scan
+	closings []closing // in the order of the days they closed
 }
 
 // running is a release that a deployment runs.
@@ -78,7 +84,7 @@ type running struct {
 // advisory id order.
 type exposure struct {
 	advisory      *advisory
-	slot          int // index of the package in the deployment's running
+	slot          int // index of the package in what the deployment runs
 	opened, fixBy int64
 }
 
@@ -95,17 +101,20 @@ func (n pkgName) compare(m pkgName) int {
 
 func (n pkgName) String() string { return string(n.ecosystem) + " " + n.name }
 
-// pkg is a package that a release or an advisory has named.
+// pkg is a package that a release, a requirement or an advisory has named.
 type pkg struct {
 	pkgName
 	index      int         // in state.packages
 	releases   []*release  // oldest version first: release.index points here
 	advisories []*advisory // in id order: advisory.index points here
+	requiredBy []*requirement
 
 	// forPlanner is the package as the planner sees it, or nil when that is out of date. Only
 	// the one request being decided may touch it.
-	forPlanner  *planner.Package
-	insideCells []bool // the memory of forPlanner's Inside
+	forPlanner *rules.Package
+	// The memory of forPlanner's Inside and Requires.
+	insideCells  []bool
+	requireCells []rules.Requirement
 }
 
 type release struct {
@@ -115,12 +124,15 @@ type release struct {
 	number  int // in state.released
 	day     int64
 	yanked  bool
+
+	requires []*requirement // as listed
 }
 
 type advisory struct {
 	id           string
 	pkg          *pkg
 	index        int             // in pkg.advisories
+	number       int32           // in state.published
 	ranges       []version.Range // as published
 	stretches    []stretch       // the releases in each of the ranges
 	severity     int
@@ -241,19 +253,16 @@ func (p *pkg) stretchOf(r version.Range) stretch {
 	return inside
 }
 
-// makeRoom moves the advisory's stretches for a release that was just put among the others. An
-// end at the very place of the new release moves when the release is older than that bound.
-func (a *advisory) makeRoom(added *release) {
-	for i, r := range a.ranges {
-		s := &a.stretches[i]
-		if r.Introduced != nil && (s.from > added.index ||
-			s.from == added.index && added.version.Compare(*r.Introduced) < 0) {
-			s.from++
-		}
-		if r.Fixed == nil || s.to > added.index ||
-			s.to == added.index && added.version.Compare(*r.Fixed) < 0 {
-			s.to++
-		}
+// makeRoom moves the stretch of a range for a release that was just put among the others. An end
+// at the very place of the new release moves when the release is older than that bound.
+func (s *stretch) makeRoom(r version.Range, added *release) {
+	if r.Introduced != nil && (s.from > added.index ||
+		s.from == added.index && added.version.Compare(*r.Introduced) < 0) {
+		s.from++
+	}
+	if r.Fixed == nil || s.to > added.index ||
+		s.to == added.index && added.version.Compare(*r.Fixed) < 0 {
+		s.to++
 	}
 }
 
@@ -267,9 +276,9 @@ func (a *advisory) covers(r *release) bool {
 	return false
 }
 
-// slotOf returns the index in running of the package, if the deployment runs it.
-func (d *deployment) slotOf(p *pkg) (int, bool) {
-	return slices.BinarySearchFunc(d.running, p.index, func(r running, index int) int {
+// slotOf returns the index of the package in what a deployment runs, if it runs it.
+func slotOf(runs []running, p *pkg) (int, bool) {
+	return slices.BinarySearchFunc(runs, p.index, func(r running, index int) int {
 		return cmp.Compare(r.release.pkg.index, index)
 	})
 }

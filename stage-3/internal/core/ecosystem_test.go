@@ -56,7 +56,7 @@ func TestOneVersionInSeveralSpellings(t *testing.T) {
 	check := func() {
 		t.Helper()
 		g.wantExposure("2.0.0", 2, 92)
-		d := decode[wire.DeploymentBody](g, g.s.Deployment(opsToken, "d1")).Deployment
+		d := decode[wire.DeploymentBody](g, g.s.Deployment(opsToken, "d1", nil, "")).Deployment
 		if d.Packages[0].Version != "2.0.0" || *d.LastScanDay != 5 {
 			t.Errorf("deployment %+v", d)
 		}

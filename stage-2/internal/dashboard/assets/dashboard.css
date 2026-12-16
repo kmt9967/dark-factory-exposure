@@ -161,7 +161,7 @@ button:disabled { cursor: default; opacity: .55; }
 .mark-overdue { color: var(--overdue); }
 .mark-open { color: var(--open); }
 
-/* The list. Cards on a narrow screen, columns from 760px. */
+/* The list. Cards on a narrow screen, columns from 1000px. */
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px 6px; }
 .filter { display: flex; align-items: center; gap: 8px; }
@@ -194,18 +194,18 @@ button:disabled { cursor: default; opacity: .55; }
 .badge-overdue { color: var(--overdue); background: var(--overdue-soft); border-style: dashed; }
 .badge-open { color: var(--open); background: var(--open-soft); font-weight: 500; }
 
-@media (min-width: 760px) {
+.long { word-break: break-all; }
+
+/* Three across on a tablet; a table once six columns have room to breathe. */
+@media (min-width: 600px) {
+  .row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1000px) {
   .list-head { display: block; }
   .row {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1.1fr) minmax(6.5rem, .8fr) 8.5rem;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1.3fr) minmax(6.5rem, .8fr) 8.5rem;
     align-items: start;
   }
   .list-head .row { font-size: .8rem; font-weight: 700; color: var(--muted); padding-top: 8px; padding-bottom: 8px; }
   .label { display: none; }
-}
-
-/* Tablets: six columns still fit if the version gets the most room. */
-@media (min-width: 760px) and (max-width: 999px) {
-  .row { grid-template-columns: minmax(0, .8fr) minmax(0, .9fr) minmax(0, 1.2fr) minmax(0, 1.8fr) 5.5rem 8rem; column-gap: 12px; }
-  .code { font-size: .85rem; }
 }

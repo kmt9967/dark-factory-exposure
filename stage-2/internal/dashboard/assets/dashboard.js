@@ -196,6 +196,11 @@ function element(tag, className, text) {
 }
 
 // cell is one column of a row: a label for narrow screens, then the content.
+// A short id breaks at its hyphens; a long one fills its lines, or it would run very tall.
+function identifier(id) {
+  return element('span', id.length > 24 ? 'id long' : 'id', id);
+}
+
 function cell(column, label, ...content) {
   const node = element('span', `cell cell-${column}`);
   node.setAttribute('role', 'cell');
@@ -230,8 +235,8 @@ function row(exposure, today) {
     left === -1n ? '1 day over' : `${-left} days over`;
 
   node.append(
-    cell('deployment', 'Deployment', element('span', 'id', exposure.deployment_id)),
-    cell('advisory', 'Advisory', element('span', 'id', exposure.advisory_id)),
+    cell('deployment', 'Deployment', identifier(exposure.deployment_id)),
+    cell('advisory', 'Advisory', identifier(exposure.advisory_id)),
     cell('package', 'Package', value('package', `${exposure.ecosystem} ${exposure.package}`)),
     cell('version', 'Runs version', value('version', exposure.version, 'code')),
     cell('due', 'Fix by day', value('due', exposure.fix_by, 'number'),

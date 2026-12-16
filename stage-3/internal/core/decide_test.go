@@ -92,7 +92,7 @@ func TestOnlyAcceptedRequestsMoveTheDay(t *testing.T) {
 func TestAnswersHaveTheSpecifiedForm(t *testing.T) {
 	g := newRig(t)
 	g.body(g.post(feedToken, "releases", "", release100), 201,
-		`{"release":{"ecosystem":"plain","package":"libz","version":"1.0.0","day":5}}`)
+		`{"release":{"ecosystem":"plain","package":"libz","version":"1.0.0","day":5,"requires":[]}}`)
 	g.body(g.s.Deployment(team2, "d2", nil, ""), 200, `{"deployment":{"deployment_id":"d2","team_id":"t2",`+
 		`"criticality":5,"windows":[3,0],"packages":[],"last_scan_day":null}}`)
 	advisory := `{"advisory":{"advisory_id":"A1","ecosystem":"plain","package":"later","ranges":[{"introduced":null,"fixed":"1.2.0"}],` +

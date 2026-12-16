@@ -32,6 +32,9 @@ func (s *state) apply(r *record, at journal.Place) error {
 }
 
 func (s *state) applyEvent(e *event) error {
+	if e.Plan == nil {
+		s.planFleet = nil
+	}
 	switch {
 	case e.Reset != nil:
 		return s.applyReset(e.Reset)

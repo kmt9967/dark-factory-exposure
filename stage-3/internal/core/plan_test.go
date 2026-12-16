@@ -299,6 +299,7 @@ func TestPlannerSeesSharingYanksAndFreezes(t *testing.T) {
 // overdue exposures with the same memory.
 func comparePlansWithoutMemory(g *rig, m *model, slots int) {
 	g.t.Helper()
+	defer compareKeptInput(g, m.day, slots)
 	for name, plan := range map[string]propose{"rules.Quick": rules.Quick, "rules.Starting": rules.Starting, "the planner": g.s.plan} {
 		for _, ahead := range []int64{0, 3, 0, 100} {
 			day := m.day + ahead
@@ -320,6 +321,19 @@ func comparePlansWithoutMemory(g *rig, m *model, slots int) {
 				g.t.Fatalf("%s, day %d, %d slots: %s", name, day, slots, broken)
 			}
 		}
+	}
+}
+
+// compareKeptInput checks that the input kept from earlier plans is what the state makes now:
+// nothing was accepted without dropping it, and no plan has written to it.
+func compareKeptInput(g *rig, day int64, slots int) {
+	g.t.Helper()
+	s := g.s.state
+	kept := s.plannerInput(day, slots)
+	// Not into the arrays that kept is in.
+	s.planFleet, s.planRunning, s.planOpen = nil, nil, nil
+	if made := s.plannerInput(day, slots); !reflect.DeepEqual(kept, made) {
+		g.t.Fatalf("day %d, %d slots: planned with %+v, the state is %+v", day, slots, kept, made)
 	}
 }
 

@@ -42,7 +42,9 @@ type state struct {
 	planMemory *rules.Memory
 	revisions  uint64 // the last one given
 
-	// Memory that plannerInput uses again for every plan.
+	// planFleet is what plannerFleet returned, or nil when something but a plan was accepted
+	// since. The others are memory that it uses again.
+	planFleet   *rules.Input
 	planRunning []rules.Running
 	planOpen    []rules.Open
 

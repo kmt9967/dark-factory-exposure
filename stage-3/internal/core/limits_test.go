@@ -335,7 +335,7 @@ func BenchmarkPlannerInput(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				if changed {
-					g.s.state.packages[0].forPlanner = nil
+					g.s.state.packages[0].forPlanner, g.s.state.planFleet = nil, nil
 				}
 				g.s.state.plannerInput(1, 1000)
 			}
@@ -352,7 +352,7 @@ func onePackageForAll(t *testing.T, e version.Ecosystem) {
 
 	for day := range 20 {
 		c.time("input, package changed", time.Second, func() {
-			g.s.state.packages[0].forPlanner = nil
+			g.s.state.packages[0].forPlanner, g.s.state.planFleet = nil, nil
 			g.s.state.plannerInput(int64(day), 1000)
 		})
 		c.partsOfAPlan(g, int64(day))

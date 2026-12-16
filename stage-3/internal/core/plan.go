@@ -36,11 +36,26 @@ func ask(plan propose, in *rules.Input) (proposed []rules.Upgrade, err error) {
 }
 
 // plannerInput is the state as the planner sees it. Indexes of deployments, packages, releases
-// and advisories are those of s.deployments, s.packages, pkg.releases and pkg.advisories.
+// and advisories are those of s.deployments, s.packages, pkg.releases and pkg.advisories. The
+// planner must not change it, because the next plan uses most of it again.
 func (s *state) plannerInput(day int64, slots int) *rules.Input {
+	if s.planFleet == nil {
+		s.planFleet = s.plannerFleet()
+	}
+	in := *s.planFleet
+	in.Day, in.Slots, in.PastSlots, in.PastPlans = day, slots, s.pastSlots, s.pastPlans
+	in.Memory = s.planMemory
+	for i, d := range s.deployments {
+		in.Deployments[i].Frozen = d.freezesFrom(day)
+	}
+	return &in
+}
+
+// plannerFleet is the part of the planner's input that stays the same while nothing but plans is
+// accepted: packages and deployments. Many plans may wait for their turn at once, and building
+// it is most of what each of them costs besides the planning.
+func (s *state) plannerFleet() *rules.Input {
 	in := &rules.Input{
-		Day: day, Slots: slots, PastSlots: s.pastSlots, PastPlans: s.pastPlans,
-		Memory:      s.planMemory,
 		Packages:    make([]rules.Package, len(s.packages)),
 		Deployments: make([]rules.Deployment, len(s.deployments)),
 	}
@@ -57,7 +72,7 @@ func (s *state) plannerInput(day int64, slots int) *rules.Input {
 		runs += len(d.running())
 		exposures += len(d.exposures)
 	}
-	// One array for each kind, and the same ones for every plan: at the largest size they take
+	// One array for each kind, and the same ones every time: at the largest size they take
 	// megabytes, and clearing new ones would be most of the work. Only one plan is made at a
 	// time, and the planner keeps nothing of its input.
 	s.planRunning = resized(s.planRunning, runs)
@@ -66,7 +81,6 @@ func (s *state) plannerInput(day int64, slots int) *rules.Input {
 	for i, d := range s.deployments {
 		runs := len(d.running())
 		in.Deployments[i] = d.plannerView(allRunning[:runs:runs], allOpen[:len(d.exposures)])
-		in.Deployments[i].Frozen = d.freezesFrom(day)
 		allRunning = allRunning[runs:]
 		allOpen = allOpen[len(d.exposures):]
 	}
@@ -125,7 +139,7 @@ func (d *deployment) plannerView(running []rules.Running, open []rules.Open) rul
 	return out
 }
 
-// plannerView returns the package as the planner sees it. plannerInput keeps it until a release,
+// plannerView returns the package as the planner sees it. plannerFleet keeps it until a release,
 // an advisory, a flag or a yank changes it, or a release of a package it requires, because it can
 // hold 600 times 3,000 entries.
 func (p *pkg) plannerView() *rules.Package {

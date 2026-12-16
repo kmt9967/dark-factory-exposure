@@ -1,8 +1,11 @@
 package core
 
 import (
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
+	"time"
 
 	"exposure/internal/planner"
 	"exposure/internal/wire"
@@ -114,4 +117,56 @@ func TestPlannerSeesTheState(t *testing.T) {
 	if !reflect.DeepEqual(in.Deployments[1], want) {
 		t.Errorf("deployment %+v\nwant %+v", in.Deployments[1], want)
 	}
+}
+
+// A repeated plan is the stored one: after a restart the planner is not asked again.
+func TestPlansAreReplayedNotPlannedAgain(t *testing.T) {
+	g := planRig(t, nil)
+	first := g.postKey(opsToken, "plans", "", "p", `{"day":7,"slots":2}`)
+	check := func() {
+		t.Helper()
+		g.s.plan = func(*planner.Input) []planner.Upgrade { t.Error("planned again"); return nil }
+		g.body(g.postKey(opsToken, "plans", "", "p", `{"day":7,"slots":2}`), 201, string(first.Body))
+		g.want(g.post(opsToken, "plans", "", `{"day":7,"slots":2}`), 409, "already_planned")
+	}
+	g.release("libz", 7, "1.2.1")
+	g.restart()
+	check()
+	g.reimport()
+	check()
+}
+
+// The planner is told to be quick exactly when other plans wait, and reads go on meanwhile.
+func TestPlannerIsHurriedWhenPlansWait(t *testing.T) {
+	entered, leave := make(chan bool), make(chan bool)
+	g := planRig(t, func(in *planner.Input) []planner.Upgrade {
+		entered <- in.Quick
+		<-leave
+		return nil
+	})
+	var done sync.WaitGroup
+	ask := func(day int) {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			g.postKey(opsToken, "plans", "", fmt.Sprint(day), fmt.Sprintf(`{"day":%d,"slots":1}`, day))
+		}()
+	}
+	ask(10)
+	if <-entered {
+		t.Error("hurried although nobody waits")
+	}
+	g.want(g.s.Summary(opsToken), 200, "") // would hang if a plan held up the reads
+	ask(11)
+	ask(11) // the same request again: only one of the two is planned
+	ask(11)
+	for g.s.plansWaiting.Load() < 3 {
+		time.Sleep(time.Millisecond)
+	}
+	leave <- true
+	if !<-entered {
+		t.Error("not hurried although others wait")
+	}
+	leave <- true
+	done.Wait()
 }

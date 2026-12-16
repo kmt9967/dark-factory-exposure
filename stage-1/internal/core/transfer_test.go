@@ -126,6 +126,16 @@ func TestNothingChangesWhenStorageFails(t *testing.T) {
 	g.want(g.post(feedToken, "releases", "", `{"package":"libz","version":"1.0.0","day":1}`), 409, "already_released")
 }
 
+func TestAnAnswerThatCannotBeStoredIsNotGiven(t *testing.T) {
+	g := newRig(t)
+	body := `{"package":"libz","version":"1.0.0","day":4}`
+	g.s.Close() // the file takes no more writes
+	g.want(g.postKey(feedToken, "releases", "", "k", body), 503, "unavailable")
+	g.body(g.s.Summary(opsToken), 200, `{"day":0,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
+	g.open()
+	g.want(g.postKey(feedToken, "releases", "", "k", body), 201, "")
+}
+
 // §2: every answer sent stays true after a kill. The child prints each key after its answer; the
 // parent kills it at an arbitrary moment and looks for all of them.
 func TestAnswersSurviveAKill(t *testing.T) {

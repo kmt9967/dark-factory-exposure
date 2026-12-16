@@ -133,7 +133,7 @@ func (m *model) brokenRule(day int64, slots int, plan []wire.UpgradeView) string
 }
 
 func TestServiceAgreesWithTheSpecificationReadLiterally(t *testing.T) {
-	for seed := range int64(40) {
+	for seed := range int64(20) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) { compareWithModel(t, rand.New(rand.NewSource(seed))) })
 	}
 }

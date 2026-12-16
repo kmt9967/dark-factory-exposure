@@ -1,6 +1,9 @@
 package version
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func must(t *testing.T, s string) V {
 	t.Helper()
@@ -64,5 +67,20 @@ func TestRangeIncludesIntroducedAndExcludesFixed(t *testing.T) {
 		if got := c.r.Contains(must(t, c.v)); got != c.want {
 			t.Errorf("%v contains %s = %v, want %v", c.r, c.v, got, c.want)
 		}
+	}
+}
+
+func TestRangeIsStoredAsTextAndNull(t *testing.T) {
+	low := must(t, "1.10.0")
+	stored, err := json.Marshal(Range{Introduced: &low})
+	if err != nil || string(stored) != `{"introduced":"1.10.0","fixed":null}` {
+		t.Fatalf("stored as %s, %v", stored, err)
+	}
+	var back Range
+	if err := json.Unmarshal(stored, &back); err != nil || back.Fixed != nil || *back.Introduced != low {
+		t.Errorf("read back %v, %v", back, err)
+	}
+	if err := json.Unmarshal([]byte(`{"introduced":"1.010.0","fixed":null}`), &back); err == nil {
+		t.Error("a version with a leading zero was read back")
 	}
 }

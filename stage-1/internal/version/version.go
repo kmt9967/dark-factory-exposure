@@ -77,17 +77,34 @@ func order(a, b uint32) int {
 
 // String gives the text form that Parse reads.
 func (v V) String() string {
-	b := make([]byte, 0, 3*maxDigits+2)
+	return string(v.append(make([]byte, 0, 3*maxDigits+2)))
+}
+
+func (v V) append(b []byte) []byte {
 	b = strconv.AppendUint(b, uint64(v.Major), 10)
 	b = append(b, '.')
 	b = strconv.AppendUint(b, uint64(v.Minor), 10)
 	b = append(b, '.')
-	b = strconv.AppendUint(b, uint64(v.Patch), 10)
-	return string(b)
+	return strconv.AppendUint(b, uint64(v.Patch), 10)
+}
+
+// MarshalText makes a version its text form wherever it is stored.
+func (v V) MarshalText() ([]byte, error) { return v.append(nil), nil }
+
+// UnmarshalText is strict in the same way as Parse.
+func (v *V) UnmarshalText(text []byte) error {
+	parsed, err := Parse(string(text))
+	if err == nil {
+		*v = parsed
+	}
+	return err
 }
 
 // Range is the versions from Introduced (included) to Fixed (excluded). A nil bound is open.
-type Range struct{ Introduced, Fixed *V }
+type Range struct {
+	Introduced *V `json:"introduced"`
+	Fixed      *V `json:"fixed"`
+}
 
 // Contains tells whether v lies inside the range.
 func (r Range) Contains(v V) bool {

@@ -29,7 +29,10 @@ func TestLimits(t *testing.T) {
 	for _, e := range []version.Ecosystem{version.Plain, version.Crane} {
 		t.Run("one package for all, "+string(e), func(t *testing.T) { onePackageForAll(t, e) })
 	}
-	t.Run("same packages for all", func(t *testing.T) { samePackagesForAll(t) })
+	// 30 groups of 10 deployments that run the same versions, and no two that do.
+	t.Run("same packages, groups", func(t *testing.T) { samePackagesForAll(t, inGroups) })
+	t.Run("same packages, all different", func(t *testing.T) { samePackagesForAll(t, allDifferent) })
+	t.Run("every scan changes everything", func(t *testing.T) { scansChangeEverything(t) })
 	t.Run("all exposures come and go", func(t *testing.T) { comeAndGo(t) })
 }
 
@@ -402,8 +405,12 @@ func burstOfPlans(c *clock, g *rig, day int) {
 	})
 }
 
+// Which version of package p deployment d runs at first, from 20 to 49.
+func inGroups(d, p int) int     { return 20 + (d*7+p*11)%30 }
+func allDifferent(d, p int) int { return 20 + (d*(p+1)+d/30*(p%7)+p*11)%30 }
+
 // samePackagesRig builds the state of samePackagesForAll.
-func samePackagesRig(t testing.TB) *rig {
+func samePackagesRig(t testing.TB, runs func(d, p int) int) *rig {
 	g := &rig{t: t, dir: t.TempDir()}
 	g.open()
 	g.reset(fullFleet())
@@ -418,12 +425,7 @@ func samePackagesRig(t testing.TB) *rig {
 		}
 	}
 	for d := range fullDeployments {
-		entries := make([]string, fullRunning)
-		for p := range entries {
-			entries[p] = fmt.Sprintf("%s %s %s", ecosystem(p), longName(p),
-				longVersion(ecosystem(p), 20+(d*7+p*11)%30, true))
-		}
-		g.scanAll(fmt.Sprintf("d%03d", d), 0, entries...)
+		g.scanSamePackages(d, 0, runs)
 	}
 	for i := range fullAdvisories {
 		p := i % fullRunning
@@ -433,11 +435,50 @@ func samePackagesRig(t testing.TB) *rig {
 	return g
 }
 
+// scanSamePackages reports a version of each of the 30 packages of samePackagesRig.
+func (g *rig) scanSamePackages(d, day int, runs func(d, p int) int) {
+	entries := make([]string, fullRunning)
+	for p := range entries {
+		e := []version.Ecosystem{version.Wren, version.Crane}[p%2]
+		entries[p] = fmt.Sprintf("%s %s %s", e, longName(p), longVersion(e, runs(d, p), true))
+	}
+	g.scanAll(fmt.Sprintf("d%03d", d), day, entries...)
+}
+
+// scansChangeEverything has 54,000 scans that each move most packages, so that hundreds of
+// exposures open and close with each. It is the longest import.
+func scansChangeEverything(t *testing.T) {
+	c := &clock{t: t}
+	g := samePackagesRig(t, inGroups)
+	defer func() { g.s.Close() }()
+	for day := 1; day <= fullDays; day++ {
+		for d := range fullDeployments {
+			c.time("POST scans", time.Second, func() {
+				g.scanSamePackages(d, day, func(d, p int) int { return (inGroups(d, p) + day*(p%7)) % 100 })
+			})
+		}
+	}
+	summary := g.s.Summary(opsToken, nil, "")
+	t.Logf("state: %s; memory: %s", summary.Body, memory())
+	c.readThePast(g, fullDays)
+	doc, err := g.s.Export()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		c.time("import", 10*time.Second, func() { g.importDocument(doc) })
+	}
+	c.time("restart", 20*time.Second, g.restart)
+	g.body(g.s.Summary(opsToken, nil, ""), 200, string(summary.Body))
+	t.Logf("memory after a restart: %s", memory())
+	c.print()
+}
+
 // samePackagesForAll gives the longest plans: every deployment runs the same 30 packages, so one
 // slot serves many deployments, and 1,000 slots can move nearly everything that runs.
-func samePackagesForAll(t *testing.T) {
+func samePackagesForAll(t *testing.T, runs func(d, p int) int) {
 	c := &clock{t: t}
-	g := samePackagesRig(t)
+	g := samePackagesRig(t, runs)
 	defer func() { g.s.Close() }()
 	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, nil, "").Body, memory())
 	for day := 1; day <= 10; day++ {

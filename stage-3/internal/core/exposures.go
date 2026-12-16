@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -12,38 +13,51 @@ import (
 
 // rescan replaces what the deployment runs and opens and closes its exposures. An exposure that
 // still holds keeps its days, also when the version or only its text changed.
-func (d *deployment) rescan(runs []running, day int64) {
-	var next, ended []exposure
+func (s *state) rescan(d *deployment, runs []running, day int64) {
+	m := &s.scanned
+	m.slots = resized(m.slots, len(s.advisories))
+	clear(m.slots)
 	for slot, r := range runs {
 		for _, a := range r.release.pkg.advisories {
 			if a.covers(r.release) {
-				next = append(next, exposure{advisory: a, slot: slot})
+				m.slots[a.place] = int32(slot + 1)
 			}
 		}
 	}
-	sortByAdvisory(next)
 
-	before := d.exposures // in the same order, so one pass over both finds what still holds
-	for i := range next {
-		e := &next[i]
-		for len(before) > 0 && before[0].advisory.id < e.advisory.id {
-			ended, before = append(ended, before[0]), before[1:]
+	// The exposures so far are in the same order, so one pass over both finds what still holds.
+	before, next, ended := d.exposures, m.spare[:0], m.ended[:0]
+	for place, slot := range m.slots {
+		var was *exposure
+		if len(before) > 0 && before[0].advisory.place == place {
+			was, before = &before[0], before[1:]
 		}
-		if len(before) > 0 && before[0].advisory == e.advisory {
-			e.opened, e.fixBy = before[0].opened, before[0].fixBy
-			before = before[1:]
-		} else {
-			e.opened, e.fixBy = day, fixBy(day, e.advisory.severity)
+		switch {
+		case slot > 0 && was != nil:
+			next = append(next, exposure{was.advisory, int(slot - 1), was.opened, was.fixBy})
+		case slot > 0:
+			a := s.advisories[place]
+			next = append(next, exposure{a, int(slot - 1), day, fixBy(day, a.severity)})
+		case was != nil:
+			ended = append(ended, *was)
 		}
 	}
-	d.close(append(ended, before...), day)
-	d.exposures = next
+	d.close(ended, day)
+	d.exposures, m.spare, m.ended = next, d.exposures, ended
 	d.scans = put(d.scans, (*scan).from, scan{day, runs})
+}
+
+// rescanned is memory that one rescan after the other uses. Scans are the most frequent change,
+// and an import repeats a whole quarter of them.
+type rescanned struct {
+	slots []int32    // by advisory.place: 1 + the slot of the package it exposes, or 0
+	spare []exposure // becomes the deployment's exposures, and theirs the next spare
+	ended []exposure
 }
 
 func sortByAdvisory(exposures []exposure) {
 	slices.SortFunc(exposures, func(a, b exposure) int {
-		return strings.Compare(a.advisory.id, b.advisory.id)
+		return cmp.Compare(a.advisory.place, b.advisory.place)
 	})
 }
 

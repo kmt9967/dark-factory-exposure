@@ -46,7 +46,7 @@ func (s *state) showAdvisory(token, id string) (wire.AdvisoryBody, *refusal) {
 	if no := s.opsOnly(token); no != nil {
 		return wire.AdvisoryBody{}, no
 	}
-	a := s.advisories[id]
+	a := s.advisory(id)
 	if a == nil {
 		return wire.AdvisoryBody{}, unknownAdvisory(id)
 	}

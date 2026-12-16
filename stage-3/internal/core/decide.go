@@ -70,7 +70,7 @@ func (s *state) admit(who caller, r *wire.Request) *refusal {
 	}
 	switch r.Op {
 	case wire.OpExploited:
-		if s.advisories[r.PathID] == nil {
+		if s.advisory(r.PathID) == nil {
 			return unknownAdvisory(r.PathID)
 		}
 	case wire.OpScan, wire.OpChange:
@@ -144,7 +144,7 @@ func (s *state) publishAdvisory(b wire.Advisory) (*event, wire.Response, *refusa
 	if no := s.onTime(b.Day); no != nil {
 		return nil, wire.Response{}, no
 	}
-	if s.advisories[b.ID] != nil {
+	if s.advisory(b.ID) != nil {
 		return nil, wire.Response{}, alreadyExists(b.ID)
 	}
 	name := pkgName{b.Ecosystem, b.Package}
@@ -164,7 +164,7 @@ func (s *state) flagExploited(id string, b wire.Exploited) (*event, wire.Respons
 	if no := s.onTime(b.Day); no != nil {
 		return nil, wire.Response{}, no
 	}
-	a := s.advisories[id]
+	a := s.advisory(id)
 	if a.exploitedDay != nil {
 		return nil, wire.Response{}, alreadyExploited(a)
 	}

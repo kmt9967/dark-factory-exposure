@@ -28,8 +28,8 @@ type state struct {
 	deployments []*deployment // in id order
 	packages    []*pkg        // in order of their names: pkg.index points here
 	released    []*release    // in the order they were accepted: release.number points here
-	advisories  map[string]*advisory
-	published   []*advisory // in the order they were accepted: advisory.number points here
+	advisories  []*advisory   // in id order: advisory.place points here
+	published   []*advisory   // in the order they were accepted: advisory.number points here
 
 	planned map[int64]struct{} // the days that have a plan
 	// How many plans there are for each day of the week, and their slots together.
@@ -40,6 +40,9 @@ type state struct {
 	// Memory that plannerInput uses again for every plan.
 	planRunning []rules.Running
 	planOpen    []rules.Open
+
+	// Memory that rescan uses again for every scan.
+	scanned rescanned
 }
 
 // caller names who makes a request, independent of the token it uses.
@@ -132,6 +135,7 @@ type advisory struct {
 	id           string
 	pkg          *pkg
 	index        int             // in pkg.advisories
+	place        int             // in state.advisories
 	number       int32           // in state.published
 	ranges       []version.Range // as published
 	stretches    []stretch       // the releases in each of the ranges
@@ -182,13 +186,12 @@ func (a answer) read(from *journal.Journal) func() ([]byte, error) {
 
 func newState() *state {
 	return &state{
-		holders:    map[tokenHash]caller{},
-		current:    map[caller]tokenHash{},
-		used:       map[tokenHash]struct{}{},
-		teams:      map[string]struct{}{},
-		advisories: map[string]*advisory{},
-		planned:    map[int64]struct{}{},
-		answers:    map[answerKey]answer{},
+		holders: map[tokenHash]caller{},
+		current: map[caller]tokenHash{},
+		used:    map[tokenHash]struct{}{},
+		teams:   map[string]struct{}{},
+		planned: map[int64]struct{}{},
+		answers: map[answerKey]answer{},
 	}
 }
 
@@ -235,10 +238,20 @@ func (p *pkg) findRelease(v version.V) (int, bool) {
 	})
 }
 
-func (p *pkg) findAdvisory(id string) (int, bool) {
-	return slices.BinarySearchFunc(p.advisories, id, func(a *advisory, id string) int {
+// findAdvisory returns the index of the advisory among some in id order, or the one it would
+// have.
+func findAdvisory(advisories []*advisory, id string) (int, bool) {
+	return slices.BinarySearchFunc(advisories, id, func(a *advisory, id string) int {
 		return strings.Compare(a.id, id)
 	})
+}
+
+// advisory returns the advisory with the id, or nil.
+func (s *state) advisory(id string) *advisory {
+	if at, known := findAdvisory(s.advisories, id); known {
+		return s.advisories[at]
+	}
+	return nil
 }
 
 // stretchOf returns the releases inside a range.

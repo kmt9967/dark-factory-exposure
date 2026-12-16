@@ -169,7 +169,7 @@ func (s *state) applyRelease(e *releaseEvent) error {
 }
 
 func (s *state) applyAdvisory(e *advisoryEvent) error {
-	if s.advisories[e.ID] != nil {
+	if s.advisory(e.ID) != nil {
 		return fmt.Errorf("advisory %q is published twice", e.ID)
 	}
 	name, err := e.name()
@@ -190,13 +190,17 @@ func (s *state) applyAdvisory(e *advisoryEvent) error {
 	for _, r := range ranges {
 		a.stretches = append(a.stretches, p.stretchOf(r))
 	}
-	at, _ := p.findAdvisory(a.id)
+	at, _ := findAdvisory(p.advisories, a.id)
 	p.advisories = slices.Insert(p.advisories, at, a)
 	for i := at; i < len(p.advisories); i++ {
 		p.advisories[i].index = i
 	}
 	p.forPlanner = nil
-	s.advisories[a.id] = a
+	at, _ = findAdvisory(s.advisories, a.id)
+	s.advisories = slices.Insert(s.advisories, at, a)
+	for i := at; i < len(s.advisories); i++ {
+		s.advisories[i].place = i
+	}
 	s.published = append(s.published, a)
 	for _, d := range s.deployments {
 		d.expose(a)
@@ -205,7 +209,7 @@ func (s *state) applyAdvisory(e *advisoryEvent) error {
 }
 
 func (s *state) applyExploited(e *exploitedEvent) error {
-	a := s.advisories[e.Advisory]
+	a := s.advisory(e.Advisory)
 	if a == nil {
 		return fmt.Errorf("unknown advisory %q", e.Advisory)
 	}
@@ -247,7 +251,7 @@ func (s *state) applyScan(e *scanEvent) error {
 	if slices.Equal(runs, before) {
 		runs = before
 	}
-	d.rescan(runs, e.Day)
+	s.rescan(d, runs, e.Day)
 	return nil
 }
 

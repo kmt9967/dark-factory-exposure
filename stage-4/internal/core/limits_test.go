@@ -186,12 +186,12 @@ func (c *clock) readThePast(g *rig, highest int64) {
 	const alone = 100 * time.Millisecond
 	c.t.Helper()
 	reads := map[string]func(day int64) wire.Response{
-		"summary as of a day": func(day int64) wire.Response { return g.s.Summary(opsToken, &day, "") },
+		"summary as of a day": func(day int64) wire.Response { return g.s.Summary(opsToken, wire.Moment{AsOf: &day}, "") },
 		"500 exposures as of a day": func(day int64) wire.Response {
-			return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AsOf: &day})
+			return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Moment: wire.Moment{AsOf: &day}})
 		},
 		"one ecosystem's as of a day": func(day int64) wire.Response {
-			return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AsOf: &day, Ecosystem: version.Heron})
+			return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Moment: wire.Moment{AsOf: &day}, Ecosystem: version.Heron})
 		},
 		"a deployment as of a day": func(day int64) wire.Response { return g.s.Deployment(opsToken, "d123", &day, "") },
 		"500 exposures of now":     func(int64) wire.Response { return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) },
@@ -250,9 +250,9 @@ func fullQuarter(t *testing.T) {
 		}
 		c.time("POST /plans, 1,000 slots", time.Second, func() { g.planned(fmt.Sprintf(`{"day":%d,"slots":1000}`, day)) })
 		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
-		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken, nil, "") })
+		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken, wire.Moment{}, "") })
 	}
-	summary := g.s.Summary(opsToken, nil, "")
+	summary := g.s.Summary(opsToken, wire.Moment{}, "")
 	t.Logf("state: %s; memory: %s", summary.Body, memory())
 	c.readThePast(g, fullDays-1)
 
@@ -266,7 +266,7 @@ func fullQuarter(t *testing.T) {
 		}
 	})
 	c.time("export after import", time.Second, func() { g.s.Export() })
-	g.body(g.s.Summary(opsToken, nil, ""), 200, string(summary.Body))
+	g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, string(summary.Body))
 	t.Logf("memory after import: %s", memory())
 	c.time("restart after import", 10*time.Second, g.restart)
 	g.s.Close()
@@ -304,7 +304,7 @@ func restartRaw(t *testing.T, doc []byte, summary string) {
 	} else {
 		t.Logf("start from the raw journal: %v; memory: %s", d, memory())
 	}
-	g.body(g.s.Summary(opsToken, nil, ""), 200, summary)
+	g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, summary)
 	g.s.Close()
 }
 
@@ -354,7 +354,7 @@ func BenchmarkPlannerInput(b *testing.B) {
 func onePackageForAll(t *testing.T, e version.Ecosystem) {
 	c := &clock{t: t}
 	g := onePackageRig(t, c, e)
-	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, nil, "").Body, memory())
+	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, wire.Moment{}, "").Body, memory())
 
 	for day := range 20 {
 		c.time("input, package changed", time.Second, func() {
@@ -363,13 +363,13 @@ func onePackageForAll(t *testing.T, e version.Ecosystem) {
 		})
 		c.partsOfAPlan(g, int64(day))
 		c.planAndSplit(g, day)
-		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken, nil, "") })
+		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken, wire.Moment{}, "") })
 		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
 		c.time("POST scans, 600 exposures", time.Second, func() { g.scanAll("d007", day, fmt.Sprintf("%s libz %s", e, longVersion(e, day%20, true))) })
 	}
 
 	burstOfPlans(c, g, 100)
-	together(c, "50 summaries at once", func(int) wire.Response { return g.s.Summary(opsToken, nil, "") })
+	together(c, "50 summaries at once", func(int) wire.Response { return g.s.Summary(opsToken, wire.Moment{}, "") })
 	together(c, "50 exposure pages at once", func(i int) wire.Response {
 		return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AfterDeployment: fmt.Sprintf("d%03d", i%300), AfterAdvisory: "A"})
 	})
@@ -481,7 +481,7 @@ func scansChangeEverything(t *testing.T) {
 			})
 		}
 	}
-	summary := g.s.Summary(opsToken, nil, "")
+	summary := g.s.Summary(opsToken, wire.Moment{}, "")
 	t.Logf("state: %s; memory: %s", summary.Body, memory())
 	c.readThePast(g, fullDays)
 	doc, err := g.s.Export()
@@ -492,7 +492,7 @@ func scansChangeEverything(t *testing.T) {
 		c.time("import", 10*time.Second, func() { g.importDocument(doc) })
 	}
 	c.time("restart", 20*time.Second, g.restart)
-	g.body(g.s.Summary(opsToken, nil, ""), 200, string(summary.Body))
+	g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, string(summary.Body))
 	t.Logf("memory after a restart: %s", memory())
 	c.print()
 }
@@ -503,7 +503,7 @@ func samePackagesForAll(t *testing.T, runs func(d, p int) int) {
 	c := &clock{t: t}
 	g := samePackagesRig(t, runs)
 	defer func() { g.s.Close() }()
-	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, nil, "").Body, memory())
+	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, wire.Moment{}, "").Body, memory())
 	for day := 1; day <= 10; day++ {
 		c.partsOfAPlan(g, int64(day))
 		c.planAndSplit(g, day)
@@ -554,7 +554,7 @@ func comeAndGo(t *testing.T) {
 			})
 		}
 	}
-	summary := g.s.Summary(opsToken, nil, "")
+	summary := g.s.Summary(opsToken, wire.Moment{}, "")
 	t.Logf("state: %s; memory: %s", summary.Body, memory())
 	c.readThePast(g, fullDays-1)
 	doc, err := g.s.Export()
@@ -563,7 +563,7 @@ func comeAndGo(t *testing.T) {
 	}
 	c.time("import", 10*time.Second, func() { g.importDocument(doc) })
 	c.time("restart", 20*time.Second, g.restart)
-	g.body(g.s.Summary(opsToken, nil, ""), 200, string(summary.Body))
+	g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, string(summary.Body))
 	t.Logf("memory after a restart: %s", memory())
 	c.print()
 }

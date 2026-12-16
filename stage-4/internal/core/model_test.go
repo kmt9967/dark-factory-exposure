@@ -507,7 +507,7 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 		for _, asOf := range []int64{day, rng.Int63n(day + 1), max(0, day-rng.Int63n(5))} {
 			compareOn(g, m, asOf)
 		}
-		if got, want := decode[wire.SummaryView](g, g.s.Summary(opsToken, nil, "")), m.day; got.Day != want {
+		if got, want := decode[wire.SummaryView](g, g.s.Summary(opsToken, wire.Moment{}, "")), m.day; got.Day != want {
 			t.Fatalf("step %d: a summary of day %d, want %d", step, got.Day, want)
 		}
 	}
@@ -524,18 +524,18 @@ func compareOn(g *rig, m *model, day int64) {
 	for _, asOf := range asOfs {
 		for _, only := range []version.Ecosystem{"", version.Plain, version.Heron} {
 			rows, sum := m.exposures(day, only)
-			got := decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Ecosystem: only, AsOf: asOf})).Exposures
+			got := decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Ecosystem: only, Moment: wire.Moment{AsOf: asOf}})).Exposures
 			if len(got)+len(rows) > 0 && !reflect.DeepEqual([]wire.ExposureView(got), rows) {
 				g.t.Fatalf("end of day %d on day %d, ecosystem %q:\ngot  %+v\nwant %+v", day, m.day, only, got, rows)
 			}
-			if got := decode[wire.SummaryView](g, g.s.Summary(opsToken, asOf, "")); got != sum {
+			if got := decode[wire.SummaryView](g, g.s.Summary(opsToken, wire.Moment{AsOf: asOf}, "")); got != sum {
 				g.t.Fatalf("end of day %d on day %d: %+v, want %+v", day, m.day, got, sum)
 			}
 			if len(rows) < 2 {
 				continue
 			}
 			first := rows[len(rows)/2-1]
-			page := decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 1, Ecosystem: only, AsOf: asOf,
+			page := decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 1, Ecosystem: only, Moment: wire.Moment{AsOf: asOf},
 				AfterDeployment: first.DeploymentID, AfterAdvisory: first.AdvisoryID}))
 			if !reflect.DeepEqual(page.Exposures[0], rows[len(rows)/2]) || page.HasMore != (len(rows)/2+1 < len(rows)) {
 				g.t.Fatalf("end of day %d, after %+v: %+v", day, first, page)

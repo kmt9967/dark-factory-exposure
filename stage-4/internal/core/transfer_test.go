@@ -79,7 +79,7 @@ func TestResetAndImportSurviveARestart(t *testing.T) {
 	doc, _ := g.s.Export()
 	g.reset(smallFleet)
 	g.restart()
-	g.body(g.s.Summary(opsToken, nil, ""), 200, `{"day":0,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
+	g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, `{"day":0,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
 	if err := g.s.Import(doc); err != nil {
 		t.Fatal(err)
 	}
@@ -106,9 +106,9 @@ func TestExportFollowsTheState(t *testing.T) {
 func TestAServiceWithoutResetKnowsNobody(t *testing.T) {
 	g := &rig{t: t, dir: filepath.Join(t.TempDir(), "new", "folder")}
 	g.open()
-	g.want(g.s.Summary(opsToken, nil, ""), 401, "unauthenticated")
+	g.want(g.s.Summary(opsToken, wire.Moment{}, ""), 401, "unauthenticated")
 	g.reimport()
-	g.want(g.s.Summary(opsToken, nil, ""), 401, "unauthenticated")
+	g.want(g.s.Summary(opsToken, wire.Moment{}, ""), 401, "unauthenticated")
 	g.s.Close()
 }
 
@@ -131,7 +131,7 @@ func TestAnAnswerThatCannotBeStoredIsNotGiven(t *testing.T) {
 	body := `{"package":"libz","version":"1.0.0","day":4}`
 	g.s.Close() // the file takes no more writes
 	g.want(g.postKey(feedToken, "releases", "", "k", body), 503, "unavailable")
-	g.body(g.s.Summary(opsToken, nil, ""), 200, `{"day":0,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
+	g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, `{"day":0,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
 	g.open()
 	g.want(g.postKey(feedToken, "releases", "", "k", body), 201, "")
 }

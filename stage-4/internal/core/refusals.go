@@ -58,6 +58,12 @@ func staleTime(day, highest int64) *refusal {
 		fmt.Sprintf("day %d is before day %d, which was already accepted", day, highest))
 }
 
+// tooLate is stale_time for a scan, which may come some days after others.
+func tooLate(day, earliest int64) *refusal {
+	return refuse(409, "stale_time",
+		fmt.Sprintf("day %d is before day %d, the earliest a scan can still be of", day, earliest))
+}
+
 func alreadyReleased(r *release) *refusal {
 	return refuse(409, "already_released",
 		fmt.Sprintf("%s %s is already released", r.pkg, r.version))
@@ -73,7 +79,22 @@ func alreadyExists(advisory string) *refusal {
 
 func alreadyExploited(a *advisory) *refusal {
 	return refuse(409, "already_exploited",
-		fmt.Sprintf("advisory %q is flagged since day %d", a.id, *a.exploitedDay))
+		fmt.Sprintf("advisory %q is flagged since day %d", a.id, a.exploited.since))
+}
+
+func alreadyWithdrawn(a *advisory) *refusal {
+	return refuse(409, "withdrawn",
+		fmt.Sprintf("advisory %q was withdrawn on day %d", a.id, a.current().from.day))
+}
+
+func beforePublication(a *advisory, since int64) *refusal {
+	return refuse(409, "before_publication",
+		fmt.Sprintf("day %d is before day %d, when advisory %q was published", since, a.published, a.id))
+}
+
+func notExposed(d *deployment, advisory string) *refusal {
+	return refuse(409, "not_exposed",
+		fmt.Sprintf("deployment %q has no open exposure to advisory %q", d.id, advisory))
 }
 
 func unknownRelease(pkg pkgName, v version.V) *refusal {
@@ -91,6 +112,11 @@ func alreadyPlanned(day int64) *refusal {
 func outOfReach(first, last int64) *refusal {
 	return refuse(422, wire.CodeValidationFailed,
 		fmt.Sprintf("as_of must be a day from %d to %d", first, last))
+}
+
+func unknowable(first, last int64) *refusal {
+	return refuse(422, wire.CodeValidationFailed,
+		fmt.Sprintf("known must be a day from %d to %d", first, last))
 }
 
 func storageFailed() *refusal {

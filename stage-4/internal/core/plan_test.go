@@ -163,7 +163,7 @@ func TestPlannerIsHurriedWhenPlansWait(t *testing.T) {
 	if <-entered {
 		t.Error("hurried although nobody waits")
 	}
-	g.want(g.s.Summary(opsToken, nil, ""), 200, "") // would hang if a plan held up the reads
+	g.want(g.s.Summary(opsToken, wire.Moment{}, ""), 200, "") // would hang if a plan held up the reads
 	ask(11)
 	ask(11) // the same request again: only one of the two is planned
 	ask(11)

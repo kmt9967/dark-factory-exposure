@@ -58,7 +58,7 @@ func Open(dir string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r := s.state.takeOver(); r != nil {
+	for r := s.state.takeOver(); r != nil; r = s.state.takeOver() {
 		if err := s.commit(r); err != nil {
 			s.journal.Close()
 			return nil, err
@@ -171,10 +171,10 @@ func (s *Service) Exposures(token string, q wire.ExposureQuery) wire.Response {
 	})
 }
 
-// Summary answers GET /summary, with asOf and problem as for Deployment.
-func (s *Service) Summary(token string, asOf *int64, problem string) wire.Response {
+// Summary answers GET /summary; problem is what is wrong with how at was written.
+func (s *Service) Summary(token string, at wire.Moment, problem string) wire.Response {
 	return read(s, func(st *state) (wire.SummaryView, *refusal) {
-		return st.summarize(token, asOf, problem)
+		return st.summarize(token, at, problem)
 	})
 }
 

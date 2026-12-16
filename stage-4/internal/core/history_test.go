@@ -11,7 +11,7 @@ import (
 func (g *rig) wantOn(day int64, want ...string) {
 	g.t.Helper()
 	var got []string
-	for _, e := range decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AsOf: &day})).Exposures {
+	for _, e := range decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Moment: wire.Moment{AsOf: &day}})).Exposures {
 		got = append(got, fmt.Sprintf("%s %d %s", e.AdvisoryID, e.OpenedDay, e.Version))
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -45,7 +45,7 @@ func TestADayIsToldByItsLastRequest(t *testing.T) {
 			}
 		}
 		day := int64(8)
-		g.body(g.s.Summary(opsToken, &day, ""), 200, `{"day":8,"open_exposures":1,"overdue":0,"exploited_open":0,"risk":270}`)
+		g.body(g.s.Summary(opsToken, wire.Moment{AsOf: &day}, ""), 200, `{"day":8,"open_exposures":1,"overdue":0,"exploited_open":0,"risk":270}`)
 	}
 	check()
 	g.restart()
@@ -60,20 +60,20 @@ func TestWhichDaysCanBeRead(t *testing.T) {
 	g.release("libz", 5, "1.0.0")
 	first, last, after := int64(0), int64(5), int64(6)
 	for _, day := range []*int64{nil, &first, &last} {
-		g.want(g.s.Summary(opsToken, day, ""), 200, "")
+		g.want(g.s.Summary(opsToken, wire.Moment{AsOf: day}, ""), 200, "")
 		g.want(g.s.Deployment(team1, "d1", day, ""), 200, "")
-		g.want(g.s.Exposures(team1, wire.ExposureQuery{Limit: 1, AsOf: day}), 200, "")
+		g.want(g.s.Exposures(team1, wire.ExposureQuery{Limit: 1, Moment: wire.Moment{AsOf: day}}), 200, "")
 	}
 	for _, c := range []struct {
 		asOf    *int64
 		problem string
 	}{{&after, ""}, {nil, "as_of is not a day"}} {
-		g.want(g.s.Summary("nobody", c.asOf, c.problem), 401, "unauthenticated")
-		g.want(g.s.Summary(team1, c.asOf, c.problem), 403, "forbidden")
-		g.want(g.s.Summary(opsToken, c.asOf, c.problem), 422, "validation_failed")
+		g.want(g.s.Summary("nobody", wire.Moment{AsOf: c.asOf}, c.problem), 401, "unauthenticated")
+		g.want(g.s.Summary(team1, wire.Moment{AsOf: c.asOf}, c.problem), 403, "forbidden")
+		g.want(g.s.Summary(opsToken, wire.Moment{AsOf: c.asOf}, c.problem), 422, "validation_failed")
 		g.want(g.s.Deployment(team1, "d2", c.asOf, c.problem), 404, "not_found")
 		g.want(g.s.Deployment(team1, "d1", c.asOf, c.problem), 422, "validation_failed")
-		q := wire.ExposureQuery{Limit: 1, AsOf: c.asOf, Problem: c.problem}
+		q := wire.ExposureQuery{Limit: 1, Moment: wire.Moment{AsOf: c.asOf}, Problem: c.problem}
 		g.want(g.s.Exposures(team1, q), 422, "validation_failed")
 		q.DeploymentID = "d2"
 		g.want(g.s.Exposures(team1, q), 404, "not_found")

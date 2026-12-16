@@ -84,7 +84,7 @@ func TestOnlyAcceptedRequestsMoveTheDay(t *testing.T) {
 	g.want(g.post(opsToken, "tokens", "", `{"team_id":"t9","token":"x","day":92}`), 404, "not_found")
 	g.want(g.post(scannerToken, "scans", "none", `{"day":93,"packages":[]}`), 404, "not_found")
 	g.want(g.post(feedToken, "plans", "", `{"day":94,"slots":1}`), 403, "forbidden")
-	g.body(g.s.Summary(opsToken, nil, ""), 200, `{"day":5,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
+	g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, `{"day":5,"open_exposures":0,"overdue":0,"exploited_open":0,"risk":0}`)
 	g.release("libz", 5, "1.0.1")
 	g.want(g.post(feedToken, "releases", "", `{"package":"libz","version":"1.0.2","day":4}`), 409, "stale_time")
 }
@@ -241,7 +241,7 @@ func TestAKeyUsedByManyAtOnceWorksOnce(t *testing.T) {
 		go func() {
 			defer all.Done()
 			got[i] = g.postKey(opsToken, "plans", "", "once", `{"day":3,"slots":2}`)
-			g.s.Summary(opsToken, nil, "")
+			g.s.Summary(opsToken, wire.Moment{}, "")
 			g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 10})
 		}()
 	}

@@ -98,7 +98,7 @@ func TestAnUpgradeFromStage1ContinuesTheQuarter(t *testing.T) {
 				return withVia(strings.ReplaceAll(s, `"package":`, `"ecosystem":"plain","package":`))
 			}
 			all := wire.ExposureQuery{Limit: 100}
-			g.body(g.s.Summary(opsToken, nil, ""), 200, q.Reads["/summary"])
+			g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, q.Reads["/summary"])
 			g.body(g.s.Exposures(opsToken, all), 200, withEcosystem(q.Reads["/exposures"]))
 			g.body(g.s.Advisory(opsToken, "A1"), 200, withEcosystem(q.Reads["/advisories/A1"]))
 			for _, d := range []string{"d1", "d2", "d3"} {
@@ -148,7 +148,7 @@ func TestAnUpgradeFromStage2ContinuesTheQuarter(t *testing.T) {
 			takeOver(g, doc)
 
 			all := wire.ExposureQuery{Limit: 100}
-			g.body(g.s.Summary(opsToken, nil, ""), 200, q.Reads["/summary"])
+			g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, q.Reads["/summary"])
 			g.body(g.s.Exposures(opsToken, all), 200, withVia(q.Reads["/exposures"]))
 			g.body(g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 100, Ecosystem: version.Heron}), 200,
 				withVia(q.Reads["/exposures?ecosystem=heron"]))
@@ -210,11 +210,11 @@ func TestThePastBeginsWhereAnEarlierStageEnded(t *testing.T) {
 						if asOf >= highest && asOf <= g.s.state.day {
 							status, code = 200, ""
 						}
-						g.want(g.s.Summary(opsToken, &asOf, ""), status, code)
-						g.want(g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 1, AsOf: &asOf}), status, code)
+						g.want(g.s.Summary(opsToken, wire.Moment{AsOf: &asOf}, ""), status, code)
+						g.want(g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 1, Moment: wire.Moment{AsOf: &asOf}}), status, code)
 						g.want(g.s.Deployment(opsToken, "d1", &asOf, ""), status, code)
 					}
-					g.body(g.s.Summary(opsToken, &highest, ""), 200, q.Reads["/summary"])
+					g.body(g.s.Summary(opsToken, wire.Moment{AsOf: &highest}, ""), 200, q.Reads["/summary"])
 				}
 				check()
 				g.want(g.post(opsToken, "changes", "d1", fmt.Sprintf(`{"day":%d,"criticality":5}`, highest+1)), 200, "")
@@ -225,7 +225,7 @@ func TestThePastBeginsWhereAnEarlierStageEnded(t *testing.T) {
 				check()
 				g.reset(smallFleet) // and all is known again
 				today := int64(0)
-				g.want(g.s.Summary(opsToken, &today, ""), 200, "")
+				g.want(g.s.Summary(opsToken, wire.Moment{AsOf: &today}, ""), 200, "")
 			})
 		}
 	}

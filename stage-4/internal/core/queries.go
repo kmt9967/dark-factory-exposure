@@ -9,19 +9,27 @@ import (
 
 // The reads. Each makes its checks in the order of §4 and returns a view or a refusal.
 
-// dayRead returns the day a read is about: the highest accepted one, or the earlier one it asks
-// for (stage 3, "Reading the past"). problem is what is wrong with how that was written.
-func (s *state) dayRead(asOf *int64, problem string) (int64, *refusal) {
-	switch {
-	case problem != "":
-		return 0, refuse(422, wire.CodeValidationFailed, problem)
-	case asOf == nil:
-		return s.day, nil
-	case *asOf < s.floor || *asOf > s.day:
-		return 0, outOfReach(s.floor, s.day)
-	default:
-		return *asOf, nil
+// readingOf returns what a read asks for: the present, the end of an earlier day (stage 3,
+// "Reading the past"), or that as it was known on some day since (stage 4, "Reading what was
+// known"). problem is what is wrong with how that was written.
+func (s *state) readingOf(at wire.Moment, problem string) (reading, *refusal) {
+	r := s.now()
+	if problem != "" {
+		return r, refuse(422, wire.CodeValidationFailed, problem)
 	}
+	if at.AsOf != nil {
+		r.day = *at.AsOf
+		if r.day < s.floor || r.day > s.day {
+			return r, outOfReach(s.floor, s.day)
+		}
+	}
+	if at.Known != nil {
+		r.known = *at.Known
+		if first := max(r.day, s.mark); at.AsOf == nil || r.known < first || r.known > s.day {
+			return r, unknowable(first, s.day)
+		}
+	}
+	return r, nil
 }
 
 // showDeployment is GET /deployments/{id}.
@@ -34,11 +42,11 @@ func (s *state) showDeployment(token, id string, asOf *int64, problem string) (w
 	if d == nil {
 		return wire.DeploymentBody{}, unknownDeployment(id)
 	}
-	day, no := s.dayRead(asOf, problem)
+	r, no := s.readingOf(wire.Moment{AsOf: asOf}, problem)
 	if no != nil {
 		return wire.DeploymentBody{}, no
 	}
-	return wire.DeploymentBody{Deployment: d.viewOn(day)}, nil
+	return wire.DeploymentBody{Deployment: d.viewFor(r)}, nil
 }
 
 // showAdvisory is GET /advisories/{id}.
@@ -70,7 +78,7 @@ func (s *state) listExposures(token string, q wire.ExposureQuery) (wire.Exposure
 		}
 		deployments = []*deployment{d}
 	}
-	day, no := s.dayRead(q.AsOf, q.Problem)
+	r, no := s.readingOf(q.Moment, q.Problem)
 	if no != nil {
 		return body, no
 	}
@@ -81,8 +89,8 @@ func (s *state) listExposures(token string, q wire.ExposureQuery) (wire.Exposure
 		if !who.maySee(d) {
 			continue
 		}
-		scan, _ := d.scanOn(day)
-		rows := s.exposuresOn(d, day, scan.running, q.Ecosystem)
+		scan, _ := d.scanFor(r)
+		rows := s.exposuresFor(d, r, scan.running, q.Ecosystem)
 		if d.id == q.AfterDeployment {
 			at, found := findExposure(rows, q.AfterAdvisory)
 			if found {
@@ -96,7 +104,7 @@ func (s *state) listExposures(token string, q wire.ExposureQuery) (wire.Exposure
 		if len(rows) > 0 {
 			via := topLevel(scan.running)
 			for i := range rows {
-				body.Exposures = append(body.Exposures, rows[i].viewOn(day, d.id, scan.running, via))
+				body.Exposures = append(body.Exposures, rows[i].viewFor(r, d, scan.running, via))
 			}
 		}
 		if body.HasMore {
@@ -107,27 +115,31 @@ func (s *state) listExposures(token string, q wire.ExposureQuery) (wire.Exposure
 }
 
 // summarize is GET /summary.
-func (s *state) summarize(token string, asOf *int64, problem string) (wire.SummaryView, *refusal) {
+func (s *state) summarize(token string, at wire.Moment, problem string) (wire.SummaryView, *refusal) {
 	if no := s.opsOnly(token); no != nil {
 		return wire.SummaryView{}, no
 	}
-	day, no := s.dayRead(asOf, problem)
+	r, no := s.readingOf(at, problem)
 	if no != nil {
 		return wire.SummaryView{}, no
 	}
-	sum := wire.SummaryView{Day: day}
+	sum := wire.SummaryView{Day: r.day}
 	for _, d := range s.deployments {
-		criticality := d.settingsOn(day).criticality
-		s.eachOpen(d, day, func(a *advisory, opened int64) {
-			exploited, overdue := a.exploitedBy(day), isOverdue(fixBy(opened, a.severity), day)
+		criticality := d.settingsOn(r.day).criticality
+		s.eachOpen(d, r, func(a *advisory, opened int64) {
+			severity, exploited := a.on(r.day).severity, a.exploitedFor(r)
 			sum.OpenExposures++
-			if overdue {
-				sum.Overdue++
-			}
 			if exploited {
 				sum.ExploitedOpen++
 			}
-			sum.Risk += weight(criticality, a.severity, exploited, overdue)
+			if d.acceptedOn(a, r.day) >= 0 {
+				return // it is not overdue and weighs nothing
+			}
+			overdue := isOverdue(fixBy(opened, severity), r.day)
+			if overdue {
+				sum.Overdue++
+			}
+			sum.Risk += weight(criticality, severity, exploited, overdue)
 		})
 	}
 	return sum, nil

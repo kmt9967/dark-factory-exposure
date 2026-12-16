@@ -27,6 +27,10 @@ type event struct {
 	Yank      *yankEvent      `json:"yank,omitempty"`
 	Freeze    *freezeEvent    `json:"freeze,omitempty"`
 	Floor     *floorEvent     `json:"floor,omitempty"`
+	Amend     *amendEvent     `json:"amend,omitempty"`
+	Withdraw  *withdrawEvent  `json:"withdraw,omitempty"`
+	Accept    *acceptEvent    `json:"accept,omitempty"`
+	Mark      *markEvent      `json:"mark,omitempty"`
 }
 
 // packageRef names a package in an event.
@@ -53,12 +57,20 @@ type resetEvent struct {
 	Deployments []deploymentEntry `json:"deployments"`
 	// Past tells that every day since this reset can be read. Stages 1 and 2 of the service,
 	// which had no such reads, did not write it. What follows their resets has a floorEvent,
-	// written when this stage took it over.
+	// written when a later stage took it over.
 	Past bool `json:"past,omitempty"`
+	// Late tells that scans since this reset could come late. Stages 1 to 3 did not write it, and
+	// what follows their resets has a markEvent.
+	Late bool `json:"late,omitempty"`
 }
 
 // floorEvent says that days before Day cannot be read.
 type floorEvent struct {
+	Day int64 `json:"day"`
+}
+
+// markEvent says that an earlier stage, which took no late scans, stored all up to Day.
+type markEvent struct {
 	Day int64 `json:"day"`
 }
 
@@ -106,6 +118,14 @@ type rangeEntry struct {
 	Fixed      *string `json:"fixed"`
 }
 
+func storedRanges(ranges []version.Range) []rangeEntry {
+	out := make([]rangeEntry, len(ranges))
+	for i, r := range ranges {
+		out[i] = storedRange(r)
+	}
+	return out
+}
+
 func storedRange(r version.Range) rangeEntry {
 	text := func(v *version.V) *string {
 		if v == nil {
@@ -130,9 +150,41 @@ func parseRange(e version.Ecosystem, stored rangeEntry) (version.Range, error) {
 	return version.Range{Introduced: parse(stored.Introduced), Fixed: parse(stored.Fixed)}, problems
 }
 
+func parseRanges(e version.Ecosystem, stored []rangeEntry) ([]version.Range, error) {
+	out := make([]version.Range, len(stored))
+	var problems error
+	for i := range stored {
+		r, err := parseRange(e, stored[i])
+		out[i], problems = r, errors.Join(problems, err)
+	}
+	return out, problems
+}
+
 type exploitedEvent struct {
 	Advisory string `json:"advisory"`
 	Day      int64  `json:"day"`
+	Since    *int64 `json:"since,omitempty"` // Day when there is none
+}
+
+// amendEvent has at least one of Ranges and Severity.
+type amendEvent struct {
+	Advisory string       `json:"advisory"`
+	Ranges   []rangeEntry `json:"ranges,omitempty"`
+	Severity *int         `json:"severity,omitempty"`
+	Day      int64        `json:"day"`
+}
+
+type withdrawEvent struct {
+	Advisory string `json:"advisory"`
+	Day      int64  `json:"day"`
+}
+
+// acceptEvent accepts the risk of an exposure from Day to Until.
+type acceptEvent struct {
+	Deployment string `json:"deployment"`
+	Advisory   string `json:"advisory"`
+	Until      int64  `json:"until"`
+	Day        int64  `json:"day"`
 }
 
 // scanEvent names each package and version by the number of its release: 0 for the first release

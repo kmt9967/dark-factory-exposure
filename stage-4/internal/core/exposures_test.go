@@ -70,7 +70,7 @@ func TestSummaryWeighsOpenExposures(t *testing.T) {
 	g.scan("d2", "1.0.0", 0) // criticality 5
 	summary := func(day, overdue, exploited, risk int) {
 		t.Helper()
-		g.body(g.s.Summary(opsToken, nil, ""), 200, fmt.Sprintf(
+		g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, fmt.Sprintf(
 			`{"day":%d,"open_exposures":4,"overdue":%d,"exploited_open":%d,"risk":%d}`,
 			day, overdue, exploited, risk))
 	}

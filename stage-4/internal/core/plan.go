@@ -44,7 +44,8 @@ func (s *state) plannerInput(day int64, slots int) *rules.Input {
 	}
 	in := *s.planFleet
 	in.Day, in.Slots, in.PastSlots, in.PastPlans = day, slots, s.pastSlots, s.pastPlans
-	in.Memory = s.planMemory
+	in.Memory, in.ScanLags = s.planMemory, s.scanLags
+	in.Recent = s.recentPlans(day)
 	for i, d := range s.deployments {
 		in.Deployments[i].Frozen = d.freezesFrom(day)
 	}
@@ -58,6 +59,9 @@ func (s *state) plannerFleet() *rules.Input {
 	in := &rules.Input{
 		Packages:    make([]rules.Package, len(s.packages)),
 		Deployments: make([]rules.Deployment, len(s.deployments)),
+	}
+	for i := range s.recent { // releases and packages may have other indexes now
+		s.recent[i].upgrades = nil
 	}
 	for i, p := range s.packages {
 		if p.forPlanner == nil {
@@ -81,6 +85,7 @@ func (s *state) plannerFleet() *rules.Input {
 	for i, d := range s.deployments {
 		runs := len(d.running())
 		in.Deployments[i] = d.plannerView(allRunning[:runs:runs], allOpen[:len(d.exposures)])
+		in.Deployments[i].Team = s.teams[d.team]
 		allRunning = allRunning[runs:]
 		allOpen = allOpen[len(d.exposures):]
 	}
@@ -114,7 +119,7 @@ func (d *deployment) plannerView(running []rules.Running, open []rules.Open) rul
 		ID: d.id, Criticality: now.criticality, LastScan: -1, Running: running,
 	}
 	if n := len(d.scans); n > 0 {
-		out.LastScan = d.scans[n-1].day
+		out.LastScan = d.scans[n-1].from.day
 	}
 	for _, w := range now.windows {
 		out.Windows[w] = true
@@ -133,14 +138,16 @@ func (d *deployment) plannerView(running []rules.Running, open []rules.Open) rul
 		e := &d.exposures[i]
 		r := &running[e.slot]
 		r.Open = append(r.Open, rules.Open{
-			Advisory: e.advisory.index, Opened: e.opened, FixBy: e.fixBy,
+			Advisory: e.advisory.index, Opened: e.opened.day,
+			FixBy:         fixBy(e.opened.day, e.advisory.current().severity),
+			AcceptedUntil: d.lastAccepted(e.advisory),
 		})
 	}
 	return out
 }
 
 // plannerView returns the package as the planner sees it. plannerFleet keeps it until a release,
-// an advisory, a flag or a yank changes it, or a release of a package it requires, because it can
+// an advisory, what revises one, or a yank changes it, or a release of a package it requires, because it can
 // hold 600 times 3,000 entries.
 func (p *pkg) plannerView() *rules.Package {
 	view := &rules.Package{
@@ -167,12 +174,13 @@ func (p *pkg) plannerView() *rules.Package {
 	inside := p.releasesInside()
 	for i, a := range p.advisories {
 		exploited := int64(-1)
-		if a.exploitedDay != nil {
-			exploited = *a.exploitedDay
+		if a.exploited != nil {
+			exploited = a.exploited.since
 		}
 		view.Advisories[i] = rules.Advisory{
-			ID: a.id, Severity: a.severity, Likelihood: a.likelihood,
+			ID: a.id, Severity: a.current().severity, Likelihood: a.likelihood,
 			Published: a.published, Exploited: exploited, Inside: inside[i],
+			Withdrawn: a.current().withdrawn,
 		}
 	}
 	return view
@@ -182,7 +190,7 @@ func (p *pkg) plannerView() *rules.Package {
 // rather than one each (stage 2, "Plans").
 func (n pkgName) sharesSlots() bool { return n.ecosystem != version.Plain }
 
-// releasesInside tells for every advisory and release whether the one covers the other.
+// releasesInside tells for every advisory and release whether the one covers the other now.
 func (p *pkg) releasesInside() [][]bool {
 	width := len(p.releases)
 	p.insideCells = resized(p.insideCells, width*(len(p.advisories)+1))
@@ -195,7 +203,7 @@ func (p *pkg) releasesInside() [][]bool {
 	rows := make([][]bool, len(p.advisories))
 	for i, a := range p.advisories {
 		rows[i] = cells[i*width : (i+1)*width : (i+1)*width]
-		for _, s := range a.stretches {
+		for _, s := range a.current().stretches {
 			copy(rows[i][s.from:s.to], yes)
 		}
 	}

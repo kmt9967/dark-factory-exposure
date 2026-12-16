@@ -39,48 +39,55 @@ func (s *state) applyEvent(e *event) error {
 	case e.Reset != nil:
 		return s.applyReset(e.Reset)
 	case e.Release != nil:
-		s.day = e.Release.Day
-		return s.applyRelease(e.Release)
+		return s.applyRelease(e.Release, s.next(e.Release.Day))
 	case e.Advisory != nil:
-		s.day = e.Advisory.Day
-		return s.applyAdvisory(e.Advisory)
+		return s.applyAdvisory(e.Advisory, s.next(e.Advisory.Day))
+	case e.Amend != nil:
+		return s.applyAmend(e.Amend, s.next(e.Amend.Day))
+	case e.Withdraw != nil:
+		return s.applyWithdraw(e.Withdraw, s.next(e.Withdraw.Day))
 	case e.Exploited != nil:
-		s.day = e.Exploited.Day
-		return s.applyExploited(e.Exploited)
+		return s.applyExploited(e.Exploited, s.next(e.Exploited.Day))
+	case e.Accept != nil:
+		return s.applyAccept(e.Accept, s.next(e.Accept.Day))
 	case e.Scan != nil:
-		s.day = e.Scan.Day
-		return s.applyScan(e.Scan)
+		return s.applyScan(e.Scan, s.next(e.Scan.Day))
 	case e.Change != nil:
-		s.day = e.Change.Day
-		return s.applyChange(e.Change)
+		return s.applyChange(e.Change, s.next(e.Change.Day))
 	case e.Token != nil:
-		s.day = e.Token.Day
+		s.next(e.Token.Day)
 		return s.grant(&e.Token.tokenGrant)
 	case e.Plan != nil:
-		s.day = e.Plan.Day
-		s.planned[e.Plan.Day] = struct{}{}
-		s.pastPlans[weekday(e.Plan.Day)]++
-		s.pastSlots[weekday(e.Plan.Day)] += int64(e.Plan.Slots)
-		return nil
+		return s.applyPlan(e.Plan, s.next(e.Plan.Day))
 	case e.Yank != nil:
-		s.day = e.Yank.Day
+		s.next(e.Yank.Day)
 		return s.applyYank(e.Yank)
 	case e.Freeze != nil:
-		s.day = e.Freeze.Day
+		s.next(e.Freeze.Day)
 		return s.applyFreeze(e.Freeze)
 	case e.Floor != nil:
 		s.floor, s.pastKnown = e.Floor.Day, true
+		return nil
+	case e.Mark != nil:
+		s.mark, s.scansKnown = e.Mark.Day, true
 		return nil
 	default:
 		return errors.New("an event of no known kind")
 	}
 }
 
+// next returns the moment of a change of a day that is accepted now.
+func (s *state) next(day int64) moment {
+	s.day = max(s.day, day)
+	s.changes++
+	return moment{day, s.changes}
+}
+
 // applyReset fills an empty state. A reset replaces everything, so it starts from newState.
 func (s *state) applyReset(e *resetEvent) error {
 	for i := range e.Tokens {
 		if id, ok := e.Tokens[i].Caller.team(); ok {
-			s.teams[id] = struct{}{}
+			s.teams[id] = len(s.teams)
 		}
 		if err := s.grant(&e.Tokens[i]); err != nil {
 			return err
@@ -96,7 +103,7 @@ func (s *state) applyReset(e *resetEvent) error {
 		})
 	}
 	slices.SortFunc(s.deployments, func(a, b *deployment) int { return cmp.Compare(a.id, b.id) })
-	s.pastKnown = e.Past
+	s.pastKnown, s.scansKnown = e.Past, e.Late
 	return nil
 }
 
@@ -131,7 +138,7 @@ func (s *state) pkg(name pkgName) *pkg {
 	return s.packages[at]
 }
 
-func (s *state) applyRelease(e *releaseEvent) error {
+func (s *state) applyRelease(e *releaseEvent, at moment) error {
 	name, err := e.name()
 	if err != nil {
 		return err
@@ -141,19 +148,17 @@ func (s *state) applyRelease(e *releaseEvent) error {
 		return fmt.Errorf("release of %s: %w", name, err)
 	}
 	p := s.pkg(name)
-	at, released := p.findRelease(v)
+	place, released := p.findRelease(v)
 	if released {
 		return fmt.Errorf("%s %s is released twice", name, v)
 	}
-	r := &release{pkg: p, version: v, number: len(s.released), day: e.Day}
-	p.releases = slices.Insert(p.releases, at, r)
-	for i := at; i < len(p.releases); i++ {
+	r := &release{pkg: p, version: v, number: len(s.released), day: at.day}
+	p.releases = slices.Insert(p.releases, place, r)
+	for i := place; i < len(p.releases); i++ {
 		p.releases[i].index = i
 	}
 	for _, a := range p.advisories {
-		for i := range a.stretches {
-			a.stretches[i].makeRoom(a.ranges[i], r)
-		}
+		a.makeRoom(r)
 	}
 	for _, q := range p.requiredBy {
 		q.inside.makeRoom(q.wants, r)
@@ -171,7 +176,7 @@ func (s *state) applyRelease(e *releaseEvent) error {
 	return nil
 }
 
-func (s *state) applyAdvisory(e *advisoryEvent) error {
+func (s *state) applyAdvisory(e *advisoryEvent, at moment) error {
 	if s.advisory(e.ID) != nil {
 		return fmt.Errorf("advisory %q is published twice", e.ID)
 	}
@@ -179,49 +184,106 @@ func (s *state) applyAdvisory(e *advisoryEvent) error {
 	if err != nil {
 		return err
 	}
-	ranges := make([]version.Range, len(e.Ranges))
-	for i, stored := range e.Ranges {
-		if ranges[i], err = parseRange(name.ecosystem, stored); err != nil {
-			return fmt.Errorf("advisory %q: %w", e.ID, err)
-		}
+	ranges, err := parseRanges(name.ecosystem, e.Ranges)
+	if err != nil {
+		return fmt.Errorf("advisory %q: %w", e.ID, err)
 	}
 	p := s.pkg(name)
 	a := &advisory{
-		id: e.ID, pkg: p, number: int32(len(s.published)), ranges: ranges, severity: e.Severity,
-		likelihood: e.Likelihood, published: e.Day,
+		id: e.ID, pkg: p, number: int32(len(s.published)), likelihood: e.Likelihood, published: at.day,
+		terms: []terms{{from: at, ranges: ranges, stretches: p.stretchesOf(ranges), severity: e.Severity}},
 	}
-	for _, r := range ranges {
-		a.stretches = append(a.stretches, p.stretchOf(r))
-	}
-	at, _ := findAdvisory(p.advisories, a.id)
-	p.advisories = slices.Insert(p.advisories, at, a)
-	for i := at; i < len(p.advisories); i++ {
+	i, _ := findAdvisory(p.advisories, a.id)
+	p.advisories = slices.Insert(p.advisories, i, a)
+	for ; i < len(p.advisories); i++ {
 		p.advisories[i].index = i
 	}
-	p.forPlanner = nil
-	at, _ = findAdvisory(s.advisories, a.id)
-	s.advisories = slices.Insert(s.advisories, at, a)
-	for i := at; i < len(s.advisories); i++ {
+	i, _ = findAdvisory(s.advisories, a.id)
+	s.advisories = slices.Insert(s.advisories, i, a)
+	for ; i < len(s.advisories); i++ {
 		s.advisories[i].place = i
 	}
 	s.published = append(s.published, a)
-	for _, d := range s.deployments {
-		d.expose(a)
-	}
+	s.review(a, at)
 	return nil
 }
 
-func (s *state) applyExploited(e *exploitedEvent) error {
+func (s *state) applyAmend(e *amendEvent, at moment) error {
 	a := s.advisory(e.Advisory)
 	if a == nil {
 		return fmt.Errorf("unknown advisory %q", e.Advisory)
 	}
-	a.exploitedDay = &e.Day
+	next := *a.current()
+	next.from = at
+	if e.Severity != nil {
+		next.severity = *e.Severity
+	}
+	if len(e.Ranges) > 0 {
+		var err error
+		if next.ranges, err = parseRanges(a.pkg.ecosystem, e.Ranges); err != nil {
+			return fmt.Errorf("an amendment of %q: %w", a.id, err)
+		}
+	}
+	next.stretches = a.pkg.stretchesOf(next.ranges) // its own: makeRoom changes them in place
+	a.terms = append(a.terms, next)
+	a.amended = &at.day
+	s.review(a, at)
+	return nil
+}
+
+func (s *state) applyWithdraw(e *withdrawEvent, at moment) error {
+	a := s.advisory(e.Advisory)
+	if a == nil {
+		return fmt.Errorf("unknown advisory %q", e.Advisory)
+	}
+	next := *a.current()
+	next.from, next.withdrawn, next.stretches = at, true, nil
+	a.terms = append(a.terms, next)
+	s.review(a, at)
+	return nil
+}
+
+// review follows an advisory that was just published or revised.
+func (s *state) review(a *advisory, at moment) {
+	a.pkg.forPlanner = nil
+	for _, d := range s.deployments {
+		d.review(a, at)
+	}
+}
+
+func (s *state) applyExploited(e *exploitedEvent, at moment) error {
+	a := s.advisory(e.Advisory)
+	if a == nil {
+		return fmt.Errorf("unknown advisory %q", e.Advisory)
+	}
+	a.exploited = &exploit{since: at.day, told: at.day}
+	if e.Since != nil {
+		a.exploited.since = *e.Since
+	}
 	a.pkg.forPlanner = nil
 	return nil
 }
 
-func (s *state) applyScan(e *scanEvent) error {
+func (s *state) applyAccept(e *acceptEvent, at moment) error {
+	d, a := s.deployment(e.Deployment), s.advisory(e.Advisory)
+	if d == nil || a == nil {
+		return fmt.Errorf("unknown deployment %q or advisory %q", e.Deployment, e.Advisory)
+	}
+	if d.accepted == nil {
+		d.accepted = map[int32][]span{}
+	}
+	d.accepted[a.number] = append(d.accepted[a.number], span{at.day, e.Until})
+	return nil
+}
+
+func (s *state) applyPlan(e *planEvent, at moment) error {
+	s.planned[at.day] = struct{}{}
+	s.pastPlans[weekday(at.day)]++
+	s.pastSlots[weekday(at.day)] += int64(e.Slots)
+	return s.remember(at.day, e.Moves)
+}
+
+func (s *state) applyScan(e *scanEvent, at moment) error {
 	d := s.deployment(e.Deployment)
 	if d == nil {
 		return fmt.Errorf("unknown deployment %q", e.Deployment)
@@ -233,7 +295,12 @@ func (s *state) applyScan(e *scanEvent) error {
 			return fmt.Errorf("a scan of %d packages with %d texts", len(e.Releases), len(written))
 		}
 	}
-	before := d.running()
+	// It stands after all scans of its day, and before those of later ones.
+	index := countUpTo(d.scans, (*scan).onDay, at.day)
+	var before []running
+	if index > 0 {
+		before = d.scans[index-1].running
+	}
 	runs := make([]running, len(e.Releases))
 	for i, number := range e.Releases {
 		r, err := s.releaseNumber(number)
@@ -254,7 +321,13 @@ func (s *state) applyScan(e *scanEvent) error {
 	if slices.Equal(runs, before) {
 		runs = before
 	}
-	s.rescan(d, runs, e.Day)
+	d.scans = slices.Insert(d.scans, index, scan{at, s.day, runs})
+	s.scanLags[min(s.day-at.day, lateDays)]++
+	if at.day == s.day {
+		s.rescan(d, runs, at)
+	} else {
+		s.rewrite(d, index)
+	}
 	return nil
 }
 
@@ -284,19 +357,23 @@ func (s *state) applyFreeze(e *freezeEvent) error {
 	return nil
 }
 
-func (s *state) applyChange(e *changeEvent) error {
+func (s *state) applyChange(e *changeEvent, at moment) error {
 	d := s.deployment(e.Deployment)
 	if d == nil {
 		return fmt.Errorf("unknown deployment %q", e.Deployment)
 	}
-	now := d.settingsOn(e.Day)
-	now.day = e.Day
+	now := d.settingsOn(at.day)
+	now.day = at.day
 	if e.Criticality != 0 {
 		now.criticality = e.Criticality
 	}
 	if len(e.Windows) > 0 {
 		now.windows = e.Windows
 	}
-	d.settings = put(d.settings, (*settings).from, now)
+	if last := &d.settings[len(d.settings)-1]; last.day == at.day {
+		*last = now // only what a day ended with can be read
+	} else {
+		d.settings = append(d.settings, now)
+	}
 	return nil
 }

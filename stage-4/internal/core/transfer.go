@@ -31,7 +31,7 @@ func resetOf(f wire.Fleet) *resetEvent {
 		return tokenGrant{Caller: who, Hash: hash[:]}
 	}
 	e := &resetEvent{
-		Past: true,
+		Past: true, Late: true,
 		Tokens: []tokenGrant{
 			grant(feed, f.FeedToken), grant(scanner, f.ScannerToken), grant(ops, f.OpsToken),
 		},
@@ -59,7 +59,7 @@ func (s *Service) Import(doc []byte) error {
 	if err := journal.Replay(blocks, decodeRecord, fresh.apply); err != nil {
 		return fmt.Errorf("%w: %w", ErrDocument, err)
 	}
-	if r := fresh.takeOver(); r != nil {
+	for r := fresh.takeOver(); r != nil; r = fresh.takeOver() {
 		head, err := encodeHead(r)
 		if err != nil {
 			return err
@@ -72,13 +72,20 @@ func (s *Service) Import(doc []byte) error {
 	return s.replace(fresh, blocks)
 }
 
-// takeOver returns the record that has to follow what an earlier stage of the service stored, or
-// nil. After it, days before the highest one that stage has accepted cannot be read.
+// takeOver returns the next record that has to follow what an earlier stage of the service
+// stored, or nil. Stages 1 and 2 could not be asked about days before the highest one they had
+// accepted, and stages 1 to 3 took no scans of such days.
 func (s *state) takeOver() *record {
-	if s.pastKnown || len(s.current) == 0 { // the latter before the first reset
+	switch {
+	case len(s.current) == 0: // before the first reset
+		return nil
+	case !s.pastKnown:
+		return &record{Event: &event{Floor: &floorEvent{Day: s.day}}}
+	case !s.scansKnown:
+		return &record{Event: &event{Mark: &markEvent{Day: s.day}}}
+	default:
 		return nil
 	}
-	return &record{Event: &event{Floor: &floorEvent{Day: s.day}}}
 }
 
 // replace puts a complete state and the journal that leads to it in the place of the present

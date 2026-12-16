@@ -51,11 +51,11 @@ func (s *state) decide(r *wire.Request, plan propose) ruling {
 // may tells who may make each call (§5).
 func (c caller) may(op wire.Op) bool {
 	switch op {
-	case wire.OpRelease, wire.OpAdvisory, wire.OpExploited, wire.OpYank:
+	case wire.OpRelease, wire.OpYank, wire.OpAdvisory, wire.OpAmend, wire.OpWithdraw, wire.OpExploited:
 		return c == feed
 	case wire.OpScan:
 		return c == scanner
-	case wire.OpFreeze:
+	case wire.OpFreeze, wire.OpAccept:
 		_, isTeam := c.team()
 		return isTeam || c == ops
 	default: // changes, tokens and plans
@@ -69,9 +69,16 @@ func (s *state) admit(who caller, r *wire.Request) *refusal {
 		return forbidden(who)
 	}
 	switch r.Op {
-	case wire.OpExploited:
-		if s.advisory(r.PathID) == nil {
+	case wire.OpExploited, wire.OpAmend, wire.OpWithdraw:
+		a := s.advisory(r.PathID)
+		if a == nil {
 			return unknownAdvisory(r.PathID)
+		}
+		// How a version is written depends on the advisory, so wire could not judge the ranges.
+		if b, ok := r.Body.(wire.Amendment); ok && r.Problem == "" {
+			if _, err := wire.ParseRanges(a.pkg.ecosystem, b.Ranges); err != nil {
+				return refuse(422, wire.CodeValidationFailed, err.Error())
+			}
 		}
 	case wire.OpScan, wire.OpChange:
 		if s.deployment(r.PathID) == nil {
@@ -91,8 +98,14 @@ func (s *state) carryOut(who caller, r *wire.Request, plan propose) (*event, wir
 		return s.publishRelease(body)
 	case wire.Advisory:
 		return s.publishAdvisory(body)
+	case wire.Amendment:
+		return s.amendAdvisory(r.PathID, body)
+	case wire.Withdrawal:
+		return s.withdrawAdvisory(r.PathID, body)
 	case wire.Exploited:
 		return s.flagExploited(r.PathID, body)
+	case wire.Acceptance:
+		return s.acceptRisk(who, body)
 	case wire.Scan:
 		return s.recordScan(r.PathID, body)
 	case wire.Change:
@@ -148,35 +161,104 @@ func (s *state) publishAdvisory(b wire.Advisory) (*event, wire.Response, *refusa
 		return nil, wire.Response{}, alreadyExists(b.ID)
 	}
 	name := pkgName{b.Ecosystem, b.Package}
-	ranges := make([]rangeEntry, len(b.Ranges))
-	for i, r := range b.Ranges {
-		ranges[i] = storedRange(r)
-	}
 	change := &event{Advisory: &advisoryEvent{
-		ID: b.ID, packageRef: refTo(name), Ranges: ranges, Severity: b.Severity,
+		ID: b.ID, packageRef: refTo(name), Ranges: storedRanges(b.Ranges), Severity: b.Severity,
 		Likelihood: b.Likelihood, Day: b.Day,
 	}}
-	return change, wire.JSON(201, wire.AdvisoryBody{Advisory: advisoryView(b.ID, name,
-		b.Ranges, b.Severity, b.Likelihood, b.Day, nil)}), nil
+	return change, wire.JSON(201, wire.AdvisoryBody{Advisory: wire.AdvisoryView{
+		ID: b.ID, Ecosystem: b.Ecosystem, Package: b.Package, Ranges: wire.Ranges(b.Ranges),
+		Severity: b.Severity, Likelihood: b.Likelihood, PublishedDay: b.Day,
+	}}), nil
 }
 
-func (s *state) flagExploited(id string, b wire.Exploited) (*event, wire.Response, *refusal) {
-	if no := s.onTime(b.Day); no != nil {
-		return nil, wire.Response{}, no
+// revisable returns an advisory that exists, unless it was withdrawn or the day is stale.
+func (s *state) revisable(id string, day int64) (*advisory, *refusal) {
+	if no := s.onTime(day); no != nil {
+		return nil, no
 	}
 	a := s.advisory(id)
-	if a.exploitedDay != nil {
-		return nil, wire.Response{}, alreadyExploited(a)
+	if a.current().withdrawn {
+		return nil, alreadyWithdrawn(a)
+	}
+	return a, nil
+}
+
+func (s *state) amendAdvisory(id string, b wire.Amendment) (*event, wire.Response, *refusal) {
+	a, no := s.revisable(id, b.Day)
+	if no != nil {
+		return nil, wire.Response{}, no
 	}
 	view := a.view()
-	view.ExploitedDay = &b.Day
-	return &event{Exploited: &exploitedEvent{Advisory: id, Day: b.Day}},
+	view.AmendedDay = &b.Day
+	if b.Severity != nil {
+		view.Severity = *b.Severity
+	}
+	change := &amendEvent{Advisory: id, Severity: b.Severity, Day: b.Day}
+	if b.Ranges != nil {
+		ranges, _ := wire.ParseRanges(a.pkg.ecosystem, b.Ranges) // admit has judged them
+		change.Ranges, view.Ranges = storedRanges(ranges), wire.Ranges(ranges)
+	}
+	return &event{Amend: change}, wire.JSON(200, wire.AdvisoryBody{Advisory: view}), nil
+}
+
+func (s *state) withdrawAdvisory(id string, b wire.Withdrawal) (*event, wire.Response, *refusal) {
+	a, no := s.revisable(id, b.Day)
+	if no != nil {
+		return nil, wire.Response{}, no
+	}
+	view := a.view()
+	view.WithdrawnDay = &b.Day
+	return &event{Withdraw: &withdrawEvent{Advisory: id, Day: b.Day}},
 		wire.JSON(200, wire.AdvisoryBody{Advisory: view}), nil
 }
 
-func (s *state) recordScan(id string, b wire.Scan) (*event, wire.Response, *refusal) {
+func (s *state) flagExploited(id string, b wire.Exploited) (*event, wire.Response, *refusal) {
+	a, no := s.revisable(id, b.Day)
+	if no != nil {
+		return nil, wire.Response{}, no
+	}
+	if a.exploited != nil {
+		return nil, wire.Response{}, alreadyExploited(a)
+	}
+	since := b.Day
+	if b.Since != nil {
+		since = *b.Since
+	}
+	if since < a.published {
+		return nil, wire.Response{}, beforePublication(a, since)
+	}
+	view := a.view()
+	view.ExploitedDay = &since
+	return &event{Exploited: &exploitedEvent{Advisory: id, Day: b.Day, Since: b.Since}},
+		wire.JSON(200, wire.AdvisoryBody{Advisory: view}), nil
+}
+
+// acceptRisk judges the deployment after the day, because its id stands in the body and not in
+// the path. An advisory that is not known is one the deployment has no exposure to.
+func (s *state) acceptRisk(who caller, b wire.Acceptance) (*event, wire.Response, *refusal) {
 	if no := s.onTime(b.Day); no != nil {
 		return nil, wire.Response{}, no
+	}
+	d := s.visibleDeployment(who, b.DeploymentID)
+	if d == nil {
+		return nil, wire.Response{}, unknownDeployment(b.DeploymentID)
+	}
+	if _, open := findExposure(d.exposures, b.AdvisoryID); !open {
+		return nil, wire.Response{}, notExposed(d, b.AdvisoryID)
+	}
+	return &event{Accept: &acceptEvent{
+			Deployment: b.DeploymentID, Advisory: b.AdvisoryID, Until: b.Until, Day: b.Day,
+		}}, wire.JSON(201, wire.AcceptanceBody{Acceptance: wire.AcceptanceView{
+			DeploymentID: b.DeploymentID, AdvisoryID: b.AdvisoryID, From: b.Day, Until: b.Until,
+		}}), nil
+}
+
+// lateDays is how many days a scan may come after others (stage 4, "Late scans").
+const lateDays = 14
+
+func (s *state) recordScan(id string, b wire.Scan) (*event, wire.Response, *refusal) {
+	if earliest := max(s.mark, s.day-lateDays); b.Day < earliest {
+		return nil, wire.Response{}, tooLate(b.Day, earliest)
 	}
 	packages := slices.Clone(b.Packages)
 	slices.SortFunc(packages, func(a, b wire.PackageVersion) int {
@@ -204,9 +286,10 @@ func (s *state) recordScan(id string, b wire.Scan) (*event, wire.Response, *refu
 		scan.Written = strings.Join(texts, " ")
 	}
 
-	view := s.deployment(id).viewOn(s.day)
-	view.LastScanDay = &b.Day
-	view.Packages = views
+	view := s.deployment(id).viewFor(s.now())
+	if view.LastScanDay == nil || b.Day >= *view.LastScanDay { // else it runs what a later one said
+		view.LastScanDay, view.Packages = &b.Day, views
+	}
 	return &event{Scan: scan}, wire.JSON(200, wire.DeploymentBody{Deployment: view}), nil
 }
 
@@ -215,7 +298,7 @@ func (s *state) changeDeployment(id string, b wire.Change) (*event, wire.Respons
 		return nil, wire.Response{}, no
 	}
 	change := &changeEvent{Deployment: id, Day: b.Day, Windows: b.Windows}
-	view := s.deployment(id).viewOn(s.day)
+	view := s.deployment(id).viewFor(s.now())
 	if b.Criticality != nil {
 		change.Criticality = *b.Criticality
 		view.Criticality = *b.Criticality

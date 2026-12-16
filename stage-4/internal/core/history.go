@@ -2,11 +2,40 @@ package core
 
 import (
 	"cmp"
+	"math"
 	"slices"
 )
 
-// What a deployment was on earlier days. A day is told by its last request, so each kind of
-// entry is kept once for a day, and what holds on a day is the latest entry up to it.
+// What was so on earlier days, as it is known now and as it was known then.
+
+// moment is a point in the quarter. Requests are ordered by their days, and those of one day by
+// the order in which the service accepted them; a scan that comes late so stands before requests
+// that were accepted long ago (stage 4, "Exposures over time").
+type moment struct {
+	day   int64
+	order int64 // counts accepted changes
+}
+
+// never is the end of what has not ended.
+var never = moment{math.MaxInt64, math.MaxInt64}
+
+func (m moment) compare(n moment) int {
+	return cmp.Or(cmp.Compare(m.day, n.day), cmp.Compare(m.order, n.order))
+}
+
+func (m moment) before(n moment) bool { return m.compare(n) < 0 }
+
+// reading is what a read asks for: the end of a day, as the service knew it at the end of
+// another day that is not before it.
+//
+// Every request but a scan has a day that is not below any accepted before it. So what was
+// accepted by the end of the day known is, on the day read, all but two kinds of things: scans
+// that came late and flags that say since when. These, and what late scans made of the
+// exposures, therefore carry the highest day there was when they were accepted.
+type reading struct{ day, known int64 }
+
+// now is the end of the highest day, with all that is known.
+func (s *state) now() reading { return reading{s.day, s.day} }
 
 // settings are what a reset and changes set, from a day on.
 type settings struct {
@@ -15,30 +44,37 @@ type settings struct {
 	windows     []int // as given
 }
 
-// scan is what the deployment runs from a day on.
+// scan is what the deployment runs from a moment on.
 type scan struct {
-	day     int64
+	from    moment
+	known   int64     // the highest day when it was accepted
 	running []running // in package order
 }
 
-// closing is exposures of one deployment that opened on one day and closed on another: they
+// closing is exposures of one deployment that opened at one moment and closed at another: they
 // were open at the end of every day from opened up to, but not including, closed. Where all of
 // 600 exposures come and go with each scan, a quarter has 16 million of them, so there are only
 // four bytes for each: the number of its advisory.
+//
+// Those that opened and closed on one day were never there at the end of one, but a late scan
+// needs them to tell what opened when.
 type closing struct {
-	opened, closed int64
+	opened, closed moment
+	known          int64 // the highest day when it became known that they opened then
 	advisories     []int32
+}
+
+// revised is what a late scan has shown to be otherwise: exposures as they were known before the
+// day until.
+type revised struct {
+	closing
+	until int64
 }
 
 // latest returns the last of the entries whose day is not after the given one. The entries are
 // in the order of their days.
 func latest[T any](entries []T, dayOf func(*T) int64, day int64) (T, bool) {
-	after, _ := slices.BinarySearchFunc(entries, day, func(e T, day int64) int {
-		if dayOf(&e) <= day {
-			return -1
-		}
-		return 1
-	})
+	after := countUpTo(entries, dayOf, day)
 	if after == 0 {
 		var none T
 		return none, false
@@ -46,27 +82,37 @@ func latest[T any](entries []T, dayOf func(*T) int64, day int64) (T, bool) {
 	return entries[after-1], true
 }
 
-// put adds the entry of a day, in the place of an earlier one of the same day.
-func put[T any](entries []T, dayOf func(*T) int64, e T) []T {
-	if n := len(entries); n > 0 && dayOf(&entries[n-1]) == dayOf(&e) {
-		entries[n-1] = e
-		return entries
-	}
-	return append(entries, e)
+// countUpTo returns how many of the entries have a day that is not after the given one.
+func countUpTo[T any](entries []T, dayOf func(*T) int64, day int64) int {
+	n, _ := slices.BinarySearchFunc(entries, day, func(e T, day int64) int {
+		if dayOf(&e) <= day {
+			return -1
+		}
+		return 1
+	})
+	return n
 }
 
-func (s *settings) from() int64 { return s.day }
-func (s *scan) from() int64     { return s.day }
+func (s *settings) onDay() int64 { return s.day }
+func (s *scan) onDay() int64     { return s.from.day }
+func (t *terms) onDay() int64    { return t.from.day }
 
 // settingsOn returns the criticality and windows at the end of a day. There always are some:
 // the reset's hold from day 0.
 func (d *deployment) settingsOn(day int64) settings {
-	found, _ := latest(d.settings, (*settings).from, day)
+	found, _ := latest(d.settings, (*settings).onDay, day)
 	return found
 }
 
-// scanOn returns the latest scan up to the end of a day; false when there was none.
-func (d *deployment) scanOn(day int64) (scan, bool) { return latest(d.scans, (*scan).from, day) }
+// scanFor returns the scan that tells what the deployment ran; false when there was none.
+func (d *deployment) scanFor(r reading) (scan, bool) {
+	for i := countUpTo(d.scans, (*scan).onDay, r.day) - 1; i >= 0; i-- {
+		if d.scans[i].known <= r.known {
+			return d.scans[i], true
+		}
+	}
+	return scan{}, false
+}
 
 // running returns what the deployment runs now.
 func (d *deployment) running() []running {
@@ -76,39 +122,47 @@ func (d *deployment) running() []running {
 	return d.scans[len(d.scans)-1].running
 }
 
-// close keeps the exposures, which end on the day, for the reads of earlier days. Those that
-// opened on the same day were never there at the end of one.
-func (d *deployment) close(ended []exposure, day int64) {
-	ended = slices.DeleteFunc(ended, func(e exposure) bool { return e.opened == day })
-	if len(ended) == 0 {
-		return
-	}
-	slices.SortStableFunc(ended, func(a, b exposure) int { return cmp.Compare(a.opened, b.opened) })
-	numbers := make([]int32, len(ended))
-	from := 0
-	for i := range ended {
-		numbers[i] = ended[i].advisory.number
-		if i+1 == len(ended) || ended[i+1].opened != ended[i].opened {
-			d.closings = append(d.closings, closing{
-				opened: ended[i].opened, closed: day, advisories: numbers[from : i+1 : i+1],
-			})
-			from = i + 1
-		}
-	}
-}
-
-// eachOpen calls visit with every exposure that was open at the end of the day, in no order.
-func (s *state) eachOpen(d *deployment, day int64, visit func(a *advisory, opened int64)) {
+// eachOpen calls visit with every exposure that a reading shows, in no order.
+func (s *state) eachOpen(d *deployment, r reading, visit func(a *advisory, opened int64)) {
 	for i := range d.exposures {
-		if e := &d.exposures[i]; e.opened <= day {
-			visit(e.advisory, e.opened)
+		if e := &d.exposures[i]; e.opened.day <= r.day && e.known <= r.known {
+			visit(e.advisory, e.opened.day)
 		}
 	}
-	for i := len(d.closings) - 1; i >= 0 && d.closings[i].closed > day; i-- {
-		if c := &d.closings[i]; c.opened <= day {
+	group := func(c *closing) {
+		if c.opened.day <= r.day && r.day < c.closed.day && c.known <= r.known {
 			for _, number := range c.advisories {
-				visit(s.published[number], c.opened)
+				visit(s.published[number], c.opened.day)
 			}
 		}
 	}
+	for i := len(d.closings) - 1; i >= 0 && d.closings[i].closed.day > r.day; i-- {
+		group(&d.closings[i])
+	}
+	for i := len(d.revised) - 1; i >= 0 && d.revised[i].until > r.known; i-- {
+		group(&d.revised[i].closing)
+	}
+}
+
+// acceptedOn returns the last day of the acceptances that cover an exposure on a day, or -1.
+func (d *deployment) acceptedOn(a *advisory, day int64) int64 {
+	last := int64(-1)
+	if len(d.accepted) == 0 { // spares most summaries 180,000 searches
+		return last
+	}
+	for _, p := range d.accepted[a.number] {
+		if p.from <= day && day <= p.until {
+			last = max(last, p.until)
+		}
+	}
+	return last
+}
+
+// lastAccepted returns the last day of all acceptances of an exposure, or -1.
+func (d *deployment) lastAccepted(a *advisory) int64 {
+	last := int64(-1)
+	for _, p := range d.accepted[a.number] {
+		last = max(last, p.until)
+	}
+	return last
 }

@@ -48,7 +48,7 @@ func learnChances(in *Input) *chances {
 		c.open[i] = 1
 	}
 	orders, unreported := recentOrders(in), unreportedAfter(in)
-	failed := firstFailed
+	failed := float64(firstFailed)
 	away := make([][recentDays + 1]float64, teams) // chance per team and days ago
 	for round := 0; round < 3; round++ {
 		failures, asked := failedPrior*firstFailed, float64(failedPrior)

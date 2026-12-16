@@ -19,6 +19,8 @@ type Input struct {
 	Deployments []Deployment // in deployment_id order
 
 	Memory *Memory // what earlier plans found out, or nil; only one plan at a time touches it
+
+	proven *proof // the plan Quick made of this Input, until Settle has seen it
 }
 
 // Package is one package with its releases, oldest version first, and its advisories.

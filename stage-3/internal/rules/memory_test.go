@@ -77,3 +77,37 @@ func TestAChangedPackageEmptiesTheMemory(t *testing.T) {
 		t.Fatalf("%v", plan)
 	}
 }
+
+// A kept plan is for one state: whatever it follows from makes another one.
+func TestAKeptPlanIsOnlyForItsOwnState(t *testing.T) {
+	changes := map[string]func(*Input, *rand.Rand){
+		"the day":  func(in *Input, r *rand.Rand) { in.Day += int64(1 + r.IntN(30)) },
+		"slots":    func(in *Input, r *rand.Rand) { in.Slots = r.IntN(8) },
+		"weight":   func(in *Input, r *rand.Rand) { in.Deployments[r.IntN(len(in.Deployments))].Criticality = 1 + r.IntN(9) },
+		"a freeze": func(in *Input, r *rand.Rand) { in.Deployments[r.IntN(len(in.Deployments))].Frozen = []Span{{0, 1000}} },
+		"a release run": func(in *Input, r *rand.Rand) {
+			d := &in.Deployments[r.IntN(len(in.Deployments))]
+			if len(d.Running) > 0 {
+				d.Running = slices.Clone(d.Running)
+				running := &d.Running[r.IntN(len(d.Running))]
+				running.Release = r.IntN(len(in.Packages[running.Package].Releases))
+			}
+		},
+	}
+	for seed := range uint64(trials) {
+		for name, change := range changes {
+			r := rand.New(rand.NewPCG(seed, 11))
+			in := random(r)
+			in.Memory = NewMemory()
+			Quick(in)
+			change(in, r)
+			warm := Quick(in)
+			settled, faults := Settle(in, warm)
+			in.Memory = nil
+			cold := Quick(in)
+			if !slices.Equal(warm, cold) || !slices.Equal(settled, cold) || len(faults) > 0 {
+				t.Fatalf("seed %d, %s: cold %v, warm %v, %v", seed, name, cold, warm, faults)
+			}
+		}
+	}
+}

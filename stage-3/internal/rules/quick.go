@@ -2,6 +2,7 @@ package rules
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"encoding/binary"
 	"math"
 	"slices"
@@ -12,11 +13,23 @@ import (
 // upgrades and then, while slots are free, sets. It does not follow the starting policy: the
 // sets need not be the smallest.
 func Quick(in *Input) []Upgrade {
+	var key [sha256.Size]byte
+	mem := in.Memory
+	if mem != nil {
+		mem.sync(in)
+		key = mem.planKey(in)
+		if plan := mem.recall(key); plan != nil {
+			in.proven = &proof{nil, in.Day, in.Slots, plan}
+			return slices.Clone(plan)
+		}
+	}
 	d := NewDraft(in)
 	d.fill()
-	if in.Memory != nil {
-		in.Memory.quick = proof{d.m, slices.Clone(d.upgrades)}
+	plan := append([]Upgrade{}, d.upgrades...)
+	if mem != nil {
+		mem.keep(key, plan)
 	}
+	in.proven = &proof{d.m, in.Day, in.Slots, plan}
 	return d.upgrades
 }
 
@@ -176,6 +189,9 @@ func (d *Draft) pick(w *walk, deployment, pkg int, allowed []uint64) (set []Upgr
 	case len(d.m.links[pkg]) == 0:
 		return nil, false
 	default:
+		if none, dear := d.beyond(a, deployment, pkg, allowed); none || dear {
+			return nil, dear
+		}
 		if !a.known {
 			s := d.clean(deployment)
 			found, _, _ := s.seek(&walk{d: s}, deployment, pkg, allowed)
@@ -195,6 +211,44 @@ func (d *Draft) pick(w *walk, deployment, pkg int, allowed []uint64) (set []Upgr
 	}
 	// Too few slots are free for that one: look for another that fits.
 	return d.some(w, deployment, pkg, allowed)
+}
+
+// beyond tells, without a search, that there is no set at all, or none within the slots that
+// are left. Only packages that take a slot each are counted, so the second is sure. An addition
+// to the same deployment can make it cheaper, never one elsewhere.
+func (d *Draft) beyond(a *answer, deployment, pkg int, allowed []uint64) (none, dear bool) {
+	running := len(d.m.in.Deployments[deployment].Running)
+	if d.Free() >= running { // no set is larger than that
+		return false, false
+	}
+	if !a.bounded {
+		a.bounded, a.least = true, d.clean(deployment).atLeast(deployment, pkg, allowed)
+	}
+	return a.least < 0, a.least > d.Free()
+}
+
+// atLeast counts the plain packages that every set for one of the releases has to move, those
+// that can no longer stay as they are once the choices are narrowed; -1 when there is no set.
+func (d *Draft) atLeast(deployment, pkg int, allowed []uint64) int {
+	c := d.choicesOf(deployment)
+	target := c.at[d.m.pos[deployment*len(d.m.in.Packages)+pkg]-1]
+	if target < 0 {
+		return 0
+	}
+	dom := slices.Clone(c.dom)
+	mine := c.of(dom, target)
+	and(mine, allowed)
+	if count(mine) == 0 || !d.propagate(c, dom, []int{target}, nil) {
+		return -1
+	}
+	least := 0
+	for i := range c.vars {
+		v := &c.vars[i]
+		if !v.planned && !has(c.of(dom, i), v.stay) && !d.m.in.Packages[v.pkg].Shared {
+			least++
+		}
+	}
+	return least
 }
 
 // some is pick by looking, with the slots that are left. Deployments that run the same, with

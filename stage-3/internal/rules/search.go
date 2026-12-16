@@ -94,6 +94,11 @@ func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, co
 		}
 		set = nil
 	}
+	if d.Free() < len(d.m.in.Deployments[deployment].Running) && len(d.m.links[pkg]) > 0 {
+		if none, dear := d.beyond(d.answer(deployment, pkg, allowed), deployment, pkg, allowed); none || dear {
+			return nil, dear, false
+		}
+	}
 	sets, costly, cut := d.find(deployment, pkg, allowed, search{want: 1, bySize: true})
 	if len(sets) > 0 {
 		set = sets[0]

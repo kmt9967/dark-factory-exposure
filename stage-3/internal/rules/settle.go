@@ -12,11 +12,11 @@ import (
 func Settle(in *Input, proposed []Upgrade) (plan []Upgrade, faults []string) {
 	// What Quick has just made it has proven to keep rule 4. Rule 3 is checked all the same.
 	var d *Draft
-	proven := false
-	if mem := in.Memory; mem != nil && mem.quick.m != nil && mem.quick.m.in == in {
-		d = draftOn(mem.quick.m)
-		proven = slices.Equal(mem.quick.plan, proposed) && d.slots == in.Slots
-		mem.quick = proof{}
+	quick := in.proven
+	in.proven = nil
+	proven := quick != nil && quick.day == in.Day && quick.slots == in.Slots && slices.Equal(quick.plan, proposed)
+	if proven && quick.m != nil && quick.m.in == in {
+		d = draftOn(quick.m)
 	} else {
 		d = NewDraft(in)
 	}

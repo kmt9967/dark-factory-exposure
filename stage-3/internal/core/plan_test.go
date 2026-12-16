@@ -2,7 +2,9 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -288,5 +290,68 @@ func TestPlannerSeesSharingYanksAndFreezes(t *testing.T) {
 	}
 	if want := []rules.Span{{From: 2, Until: 4}, {From: 9, Until: 9}}; !reflect.DeepEqual(in.Deployments[0].Frozen, want) {
 		t.Errorf("frozen %v, want %v", in.Deployments[0].Frozen, want)
+	}
+}
+
+// planWithoutMemory checks that what earlier plans found out never changes a plan: a restart or
+// an import forgets it.
+func planWithoutMemory(g *rig, day int64, slots int) {
+	g.t.Helper()
+	for _, quick := range []bool{false, true} {
+		var plans [2][]rules.Upgrade
+		for i, memory := range []*rules.Memory{rules.NewMemory(), g.s.state.planMemory} {
+			in := g.s.state.plannerInput(day, slots)
+			in.Quick, in.Memory = quick, memory
+			plans[i], _ = rules.Settle(in, g.s.plan(in))
+		}
+		if !slices.Equal(plans[0], plans[1]) {
+			g.t.Fatalf("day %d, %d slots, quick %v: %v without memory, %v with it", day, slots, quick, plans[0], plans[1])
+		}
+	}
+}
+
+// What a plan remembers of packages is told by their revisions: they change with what a search
+// for upgrades depends on, and only then.
+func TestRevisionsTellWhatAPlanMayRemember(t *testing.T) {
+	g := newRig(t)
+	g.releaseIn("wren", "libz", 0, "1.0.0", "1.1.0")
+	g.want(g.releaseRequiring("app", "1.0.0", 0, libzIn("1.0.0", "2.0.0")), 201, "")
+	g.releaseIn("wren", "other", 0, "1.0.0")
+	g.scanAll("d1", 0, "wren app 1.0.0", "wren libz 1.0.0")
+	g.scanAll("d2", 0, "wren libz 1.0.0")
+	revisions := func() map[string]uint64 {
+		in, found := g.s.state.plannerInput(0, 1), map[string]uint64{}
+		for _, p := range in.Packages {
+			found[p.Name] = p.Revision
+		}
+		return found
+	}
+	before := revisions()
+	for _, c := range []struct {
+		name   string
+		change func()
+		want   string // whose revision is another one
+	}{
+		{"nothing", func() {}, "[]"},
+		{"a release", func() { g.releaseIn("wren", "libz", 0, "1.2.0") }, "[app libz]"},
+		{"a release that nobody requires", func() { g.releaseIn("wren", "other", 0, "2.0.0") }, "[other]"},
+		{"a yank", func() { g.yank("wren", "libz", "1.2.0", 0) }, "[libz]"},
+		{"an advisory", func() { g.adviseIn("wren", "A1", "libz", `{"introduced":null,"fixed":"1.1.0"}`, 50, 0) }, "[libz]"},
+		{"a flag", func() { g.flag("A1", 0) }, "[libz]"},
+		{"a new package", func() { g.releaseIn("wren", "a", 0, "1.0.0") }, "[a app libz other]"},
+		{"a scan", func() { g.scanAll("d1", 0, "wren app 1.0.0", "wren libz 1.1.0") }, "[]"},
+		{"a change", func() { g.want(g.post(opsToken, "changes", "d1", `{"day":0,"criticality":5}`), 200, "") }, "[]"},
+	} {
+		c.change()
+		after, changed := revisions(), []string{}
+		for _, name := range slices.Sorted(maps.Keys(after)) {
+			if after[name] != before[name] {
+				changed = append(changed, name)
+			}
+		}
+		if fmt.Sprint(changed) != c.want {
+			t.Errorf("%s: %v have another revision, want %s", c.name, changed, c.want)
+		}
+		before = after
 	}
 }

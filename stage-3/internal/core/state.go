@@ -37,6 +37,11 @@ type state struct {
 	pastSlots [7]int64
 	answers   map[answerKey]answer
 
+	// What plans found out that later ones can use. It tells by the revisions of the packages
+	// what still holds, so nothing has to be dropped from it here.
+	planMemory *rules.Memory
+	revisions  uint64 // the last one given
+
 	// Memory that plannerInput uses again for every plan.
 	planRunning []rules.Running
 	planOpen    []rules.Open
@@ -186,12 +191,13 @@ func (a answer) read(from *journal.Journal) func() ([]byte, error) {
 
 func newState() *state {
 	return &state{
-		holders: map[tokenHash]caller{},
-		current: map[caller]tokenHash{},
-		used:    map[tokenHash]struct{}{},
-		teams:   map[string]struct{}{},
-		planned: map[int64]struct{}{},
-		answers: map[answerKey]answer{},
+		planMemory: rules.NewMemory(),
+		holders:    map[tokenHash]caller{},
+		current:    map[caller]tokenHash{},
+		used:       map[tokenHash]struct{}{},
+		teams:      map[string]struct{}{},
+		planned:    map[int64]struct{}{},
+		answers:    map[answerKey]answer{},
 	}
 }
 
@@ -244,6 +250,12 @@ func findAdvisory(advisories []*advisory, id string) (int, bool) {
 	return slices.BinarySearchFunc(advisories, id, func(a *advisory, id string) int {
 		return strings.Compare(a.id, id)
 	})
+}
+
+// nextRevision returns a number that was never given before.
+func (s *state) nextRevision() uint64 {
+	s.revisions++
+	return s.revisions
 }
 
 // advisory returns the advisory with the id, or nil.

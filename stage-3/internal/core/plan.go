@@ -40,11 +40,16 @@ func ask(plan propose, in *rules.Input) (proposed []rules.Upgrade, err error) {
 func (s *state) plannerInput(day int64, slots int) *rules.Input {
 	in := &rules.Input{
 		Day: day, Slots: slots, PastSlots: s.pastSlots, PastPlans: s.pastPlans,
+		Memory:      s.planMemory,
 		Packages:    make([]rules.Package, len(s.packages)),
 		Deployments: make([]rules.Deployment, len(s.deployments)),
 	}
 	for i, p := range s.packages {
-		in.Packages[i] = *p.plannerView()
+		if p.forPlanner == nil {
+			p.forPlanner = p.plannerView()
+			p.forPlanner.Revision = s.nextRevision()
+		}
+		in.Packages[i] = *p.forPlanner
 	}
 
 	runs, exposures := 0, 0
@@ -120,13 +125,10 @@ func (d *deployment) plannerView(running []rules.Running, open []rules.Open) rul
 	return out
 }
 
-// plannerView returns the package as the planner sees it. It is kept until a release, an
-// advisory, a flag or a yank changes it, or a release of a package it requires, because it can
+// plannerView returns the package as the planner sees it. plannerInput keeps it until a release,
+// an advisory, a flag or a yank changes it, or a release of a package it requires, because it can
 // hold 600 times 3,000 entries.
 func (p *pkg) plannerView() *rules.Package {
-	if p.forPlanner != nil {
-		return p.forPlanner
-	}
 	view := &rules.Package{
 		Name:       p.name,
 		Shared:     p.sharesSlots(),
@@ -159,7 +161,6 @@ func (p *pkg) plannerView() *rules.Package {
 			Published: a.published, Exploited: exploited, Inside: inside[i],
 		}
 	}
-	p.forPlanner = view
 	return view
 }
 

@@ -11,8 +11,8 @@ import (
 // of one linked package. A search that reaches its bound answers with what it has found by
 // then, which may be nothing; an exposure is then passed over.
 const (
-	searchSteps = 20_000  // for one search
-	planSteps   = 200_000 // for all the searches of one plan
+	searchSteps     = 20_000  // for one search
+	deploymentSteps = 200_000 // for all the searches on one deployment, so that none pays for another
 )
 
 // found is a set that a search ended on.
@@ -27,6 +27,7 @@ type search struct {
 	deployment int
 	want       int     // how many sets
 	bySize     bool    // any set with the fewest upgrades will do, whatever slots it takes
+	first      bool    // any set at all will do
 	sets       []found // the best so far: fewest upgrades, then fewest slots
 	steps      int
 	costly     bool // some set was left out because too few slots are free
@@ -42,7 +43,7 @@ func (d *Draft) Sets(deployment, pkg, release, max int) [][]Upgrade {
 	}
 	allowed := make([]uint64, d.m.words(pkg))
 	put(allowed, release)
-	sets, _, _ := d.find(deployment, pkg, allowed, max, false)
+	sets, _, _ := d.find(deployment, pkg, allowed, search{want: max})
 	return sets
 }
 
@@ -67,7 +68,7 @@ func (d *Draft) closingSets(deployment, pkg, advisory int) (sets [][]Upgrade, co
 	}
 	allowed := slices.Clone(d.m.closing(pkg, advisory))
 	trim(allowed, running.Release+1, len(d.m.in.Packages[pkg].Releases))
-	return d.find(deployment, pkg, allowed, 1, true)
+	return d.find(deployment, pkg, allowed, search{want: 1, bySize: true})
 }
 
 // shared finds one set with the fewest upgrades that moves the package to an allowed release.
@@ -93,7 +94,7 @@ func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, co
 		}
 		set = nil
 	}
-	sets, costly, cut := d.find(deployment, pkg, allowed, 1, true)
+	sets, costly, cut := d.find(deployment, pkg, allowed, search{want: 1, bySize: true})
 	if len(sets) > 0 {
 		set = sets[0]
 	}
@@ -107,9 +108,10 @@ func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, co
 }
 
 // find returns the best sets that move the package to one of the allowed releases, all newer
-// than what runs: fewest upgrades first and, unless bySize, then fewest slots. costly tells that a set was left out for lack of slots, cut that the bound
-// was reached.
-func (d *Draft) find(deployment, pkg int, allowed []uint64, want int, bySize bool) (sets [][]Upgrade, costly, cut bool) {
+// than what runs: fewest upgrades first and, unless bySize, then fewest slots; or, with first,
+// the first it comes to. s says which of these and how many. costly tells that a set was left
+// out for lack of slots, cut that a bound was reached.
+func (d *Draft) find(deployment, pkg int, allowed []uint64, s search) (sets [][]Upgrade, costly, cut bool) {
 	i := int(d.m.pos[deployment*len(d.m.in.Packages)+pkg]) - 1
 	c := d.choicesOf(deployment)
 	if c.at[i] < 0 { // nothing is tied to the package: it moves alone or not at all
@@ -120,7 +122,7 @@ func (d *Draft) find(deployment, pkg int, allowed []uint64, want int, bySize boo
 			} else {
 				costly = costly || d.Cost(u) > d.Free()
 			}
-			return len(sets) < want
+			return len(sets) < s.want
 		})
 		return sets, costly, false
 	}
@@ -133,12 +135,13 @@ func (d *Draft) find(deployment, pkg int, allowed []uint64, want int, bySize boo
 	if count(mine) == 0 {
 		return nil, false, false
 	}
-	s := search{d: d, c: c, deployment: deployment, want: want, bySize: bySize, steps: min(searchSteps, d.steps)}
+	s.d, s.c, s.deployment = d, c, deployment
+	s.steps = min(searchSteps, deploymentSteps-int(d.spent[deployment]))
 	start := s.steps
 	if d.propagate(c, dom, []int{target}, &s.steps) {
 		s.visit(dom)
 	}
-	d.steps -= start - s.steps
+	d.spent[deployment] += int32(start - s.steps)
 	for _, f := range s.sets {
 		sets = append(sets, f.set)
 	}
@@ -204,6 +207,9 @@ func (s *search) visit(dom []uint64) {
 func (s *search) better(size, cost int) bool {
 	if len(s.sets) < s.want {
 		return true
+	}
+	if s.first {
+		return false
 	}
 	worst := s.sets[len(s.sets)-1]
 	return size < len(worst.set) || !s.bySize && size == len(worst.set) && cost < worst.cost

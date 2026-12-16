@@ -53,7 +53,7 @@ func (d *Draft) wastes() bool {
 			}
 			c := d.choicesOf(deployment)
 			if v := c.at[i]; v >= 0 && intersect(targets, c.of(c.dom, v)) {
-				if set, _, _ := d.shared(deployment, pkg, targets); set != nil {
+				if set, _ := d.some(w, deployment, pkg, targets); set != nil {
 					return true
 				}
 			}

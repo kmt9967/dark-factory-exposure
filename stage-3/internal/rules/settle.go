@@ -7,8 +7,8 @@ import (
 
 // Settle holds a proposed plan to rules 3 and 4. A lawful proposal comes back as it is.
 // Otherwise it drops what rule 3 does not allow, as few upgrades as it takes where those of one
-// deployment break a requirement together, and goes on as the starting policy does where rule 4
-// does not let a slot stay free. It returns what it had to correct.
+// deployment break a requirement together, and fills what rule 4 does not let stay free as
+// Quick does. It returns what it had to correct.
 func Settle(in *Input, proposed []Upgrade) (plan []Upgrade, faults []string) {
 	d := NewDraft(in)
 	fault := func(u Upgrade, problem string) { faults = append(faults, fmt.Sprintf("%+v: %s", u, problem)) }
@@ -64,7 +64,7 @@ func Settle(in *Input, proposed []Upgrade) (plan []Upgrade, faults []string) {
 
 	if d.Free() > 0 && d.wastes() {
 		lawful := len(d.upgrades)
-		newWalk(d).run(true)
+		d.fill()
 		for _, u := range d.upgrades[lawful:] {
 			faults = append(faults, fmt.Sprintf("%+v would close an exposure in a free slot", u))
 		}

@@ -10,10 +10,11 @@ type Draft struct {
 	taken    [][]uint64 // by package, for shared ones: the releases with a slot
 	used     int        // slots
 
-	steps   int                  // that searches may still take, see planSteps
+	spent   []int32              // by deployment: the steps its searches took, see deploymentSteps
 	choices []*choices           // by deployment, built when a search first needs them
 	alike   map[string][]uint64  // see choicesOf
 	answers map[string][]Upgrade // see shared
+	quick   map[string][]Upgrade // see some
 }
 
 // NewDraft starts an empty plan.
@@ -22,7 +23,7 @@ func NewDraft(in *Input) *Draft {
 		m: index(in), upgrades: []Upgrade{},
 		planned: make([]int32, len(in.Deployments)*len(in.Packages)),
 		taken:   make([][]uint64, len(in.Packages)),
-		steps:   planSteps,
+		spent:   make([]int32, len(in.Deployments)),
 		choices: make([]*choices, len(in.Deployments)),
 	}
 }

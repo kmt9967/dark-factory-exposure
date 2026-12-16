@@ -99,11 +99,15 @@ port replace or read everything, so publish the port only where that is acceptab
 
 Upgrades that only work together are found by search. It is bounded in steps, never in time,
 so the same data gives the same plan on any machine: 20,000 steps for one search and 200,000
-for one plan, a step being one package's releases checked against those of one package linked
-to it. Ordinary requirement graphs, chains and cycles stay far below that. On dense ones (tens
-of packages that all require one another) a search can reach it; the exposure is then passed
-over. The plan still keeps every requirement and its slots, but may leave a slot free that a
-large set could have used.
+for all the searches on one deployment, a step being one package's releases checked against
+those of one package linked to it. No deployment uses up another's share. Ordinary requirement
+graphs, chains and cycles stay far below the bounds. On dense ones (tens of packages that all
+require one another) a search can reach them; the exposure is then passed over. The plan still
+keeps every requirement and its slots, but may leave a slot free that a large set could have
+used.
+
+When many plans are waiting, `rules.Quick` makes a cheaper one: it keeps the same rules, but
+goes through the packages once by weight and takes any set that will do, not the smallest.
 
 ## Tests
 

@@ -50,6 +50,7 @@ func (d *Draft) choicesOf(deployment int) *choices {
 	for i := range running {
 		c.at[i] = -1
 	}
+	c.vars = make([]variable, 0, len(running))
 	// In package order, so that deployments that run the same lay their choices out alike.
 	for p := range m.in.Packages {
 		i := int(m.pos[deployment*len(m.in.Packages)+p]) - 1
@@ -61,12 +62,19 @@ func (d *Draft) choicesOf(deployment int) *choices {
 			to: words + m.words(p), planned: d.planned[deployment*len(m.in.Packages)+p] != 0})
 		words += m.words(p)
 	}
+	links := 0
 	for v := range c.vars {
+		links += len(m.links[c.vars[v].pkg])
+	}
+	next := make([]int, 0, links)
+	for v := range c.vars {
+		from := len(next)
 		for _, q := range m.links[c.vars[v].pkg] {
 			if i := m.pos[deployment*len(m.in.Packages)+q]; i != 0 {
-				c.vars[v].next = append(c.vars[v].next, c.at[i-1])
+				next = append(next, c.at[i-1])
 			}
 		}
+		c.vars[v].next = next[from:len(next):len(next)]
 	}
 
 	key := d.signature(deployment, nil)
@@ -140,8 +148,9 @@ func (d *Draft) narrow(set []Upgrade) {
 // partner left, and goes on from those that lost one. It reports false when some package has
 // no release left, or when the steps ran out.
 func (d *Draft) propagate(c *choices, dom []uint64, changed []int, steps *int) bool {
+	// A variable is queued at most once at a time, so the queue never outgrows the variables.
 	queued := make([]bool, len(c.vars))
-	queue := slices.Clone(changed)
+	queue := append(make([]int, 0, len(c.vars)), changed...)
 	for _, v := range queue {
 		queued[v] = true
 	}

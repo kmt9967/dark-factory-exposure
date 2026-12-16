@@ -87,22 +87,14 @@ type market struct {
 // spend gives the slots away one offer at a time, each time on the one that adds the most for each
 // slot it takes.
 func spend(in *Input, packages []judged) *market {
-	m := &market{search: search{in: in, packages: packages, total: searchSteps}, left: in.Slots,
+	m := &market{search: search{in: in, packages: packages}, left: in.Slots,
 		hosts: newHosts(in, packages), open: make([]bool, len(packages)*newestTargets+1),
 		needing: make([][]int32, len(packages)*newestTargets+1), bundles: map[bundle][]int32{},
 		best: make([]int32, len(in.Deployments))}
 	for d := range m.best {
 		m.best[d] = -1
 	}
-	var touched []bundle
-	for d, h := range m.hosts {
-		if h != nil {
-			for part := range h.running {
-				touched = m.look(d, int32(part), touched)
-			}
-		}
-	}
-	m.offerAll(touched)
+	m.offerAll(m.lookAtAll())
 	for m.left > 0 && len(m.offers) > 0 {
 		o := heap.Pop(&m.offers).(offer)
 		if o.set >= 0 {
@@ -131,6 +123,32 @@ func spend(in *Input, packages []judged) *market {
 		m.last = 0
 	}
 	return m
+}
+
+// lookAtAll lists the sets of every host. Half of the steps are for this, and each host gets its
+// share of those still left, so that the last one is not worse off than the first.
+func (m *market) lookAtAll() (touched []bundle) {
+	waiting := 0
+	for _, h := range m.hosts {
+		if h != nil {
+			waiting++
+		}
+	}
+	steps := searchSteps / 2
+	for d, h := range m.hosts {
+		if h == nil {
+			continue
+		}
+		share := steps / waiting
+		m.total = share
+		for part := range h.running {
+			touched = m.look(d, int32(part), touched)
+		}
+		steps -= share - m.total
+		waiting--
+	}
+	m.total = searchSteps/2 + steps
+	return touched
 }
 
 // look lists the sets of one part of a host. It adds the bundles they need to touched.

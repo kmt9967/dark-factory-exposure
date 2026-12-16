@@ -12,8 +12,8 @@ const (
 	setSteps  = 40 // states that the search for the sets of one upgrade looks at
 )
 
-// searchSteps bounds the states looked at for a whole plan.
-const searchSteps = 400000
+// searchSteps bounds the states looked at each time the slots are spent.
+const searchSteps = 150000
 
 // host is a deployment as the growing plan leaves it.
 type host struct {
@@ -123,7 +123,7 @@ type search struct {
 	h        *host
 	chosen   []change
 	steps    int // left for the set that is being mended
-	total    int // left for the plan
+	total    int // left for all that is still to be looked at
 	found    [][]change
 }
 

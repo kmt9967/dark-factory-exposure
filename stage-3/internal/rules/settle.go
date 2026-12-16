@@ -117,28 +117,24 @@ func (d *Draft) linked(plan []Upgrade) (sets [][]Upgrade) {
 	return sets
 }
 
-// broken finds a requirement that rule 3 judges and that does not hold, among the given
-// upgrades of one deployment, which are on the plan's books. It returns the two packages: the
-// one that has the requirement and the one it names.
-func (d *Draft) broken(deployment int, upgrades []Upgrade) (holder, named int, found bool) {
-	packages := d.m.in.Packages
-	for _, u := range upgrades {
-		release, upgraded, _ := d.version(deployment, u.Package)
-		if !upgraded {
-			continue // dropped
+// broken finds a requirement that rule 3 judges and that does not hold on the deployment,
+// with what is on the plan's books. It returns the two packages: the one that has the
+// requirement and the one it names.
+func (d *Draft) broken(deployment int) (holder, named int, found bool) {
+	m, n := d.m, len(d.m.in.Packages)
+	running := m.in.Deployments[deployment].Running
+	for i := range running {
+		h := running[i].Package
+		release, upgraded := running[i].Release, false
+		if to := d.planned[deployment*n+h]; to != 0 {
+			release, upgraded = int(to-1), true
 		}
-		for _, q := range packages[u.Package].Releases[release].Requires {
+		for _, q := range m.in.Packages[h].Releases[release].Requires {
+			if !upgraded && (q.Package < 0 || d.planned[deployment*n+q.Package] == 0) {
+				continue // neither was upgraded
+			}
 			if !d.holds(deployment, q) {
-				return u.Package, q.Package, true
-			}
-		}
-		for _, h := range d.m.links[u.Package] {
-			nd := d.m.requires(h, u.Package)
-			if nd == nil {
-				continue
-			}
-			if other := d.at(deployment, h); other >= 0 && !nd.accepts(other, release) {
-				return h, u.Package, true
+				return h, q.Package, true
 			}
 		}
 	}
@@ -148,7 +144,7 @@ func (d *Draft) broken(deployment int, upgrades []Upgrade) (holder, named int, f
 // drop takes off the deployment's upgrades until rule 3 holds for the rest, as few as it can,
 // and returns them.
 func (d *Draft) drop(deployment int, upgrades []Upgrade) (dropped []Upgrade) {
-	if _, _, broken := d.broken(deployment, upgrades); !broken {
+	if _, _, broken := d.broken(deployment); !broken {
 		return nil
 	}
 	n := len(d.m.in.Packages)
@@ -168,7 +164,7 @@ func (d *Draft) drop(deployment int, upgrades []Upgrade) (dropped []Upgrade) {
 	steps := searchSteps
 	var mend func(left int) bool
 	mend = func(left int) bool {
-		holder, named, broken := d.broken(deployment, upgrades)
+		holder, named, broken := d.broken(deployment)
 		if !broken {
 			return true
 		}
@@ -192,7 +188,7 @@ func (d *Draft) drop(deployment int, upgrades []Upgrade) (dropped []Upgrade) {
 		mended = mend(k)
 	}
 	for !mended { // the bound was reached: give up the holder, or what it names, one by one
-		holder, named, broken := d.broken(deployment, upgrades)
+		holder, named, broken := d.broken(deployment)
 		if !broken {
 			break
 		}

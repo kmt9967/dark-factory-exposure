@@ -27,14 +27,13 @@ func (c *choices) of(dom []uint64, v int) []uint64 { return dom[c.vars[v].from:c
 
 // signature says what the deployment runs today and after the plan. Deployments with the same
 // signature have the same choices and the same sets.
-func (d *Draft) signature(deployment int) []byte {
-	key := make([]byte, 0, 4*len(d.m.in.Deployments[deployment].Running))
-	for i := range d.m.in.Packages {
-		if release, _, runs := d.version(deployment, i); runs {
-			key = binary.AppendUvarint(key, uint64(i))
-			key = binary.AppendUvarint(key, uint64(d.m.runs(deployment, i).Release))
-			key = binary.AppendUvarint(key, uint64(release))
-		}
+func (d *Draft) signature(deployment int, key []byte) []byte {
+	running := d.m.in.Deployments[deployment].Running
+	for i := range running {
+		p := running[i].Package
+		key = binary.LittleEndian.AppendUint16(key, uint16(p))
+		key = binary.LittleEndian.AppendUint16(key, uint16(running[i].Release))
+		key = binary.LittleEndian.AppendUint16(key, uint16(d.planned[deployment*len(d.m.in.Packages)+p]))
 	}
 	return key
 }
@@ -70,7 +69,7 @@ func (d *Draft) choicesOf(deployment int) *choices {
 		}
 	}
 
-	key := d.signature(deployment)
+	key := d.signature(deployment, nil)
 	if dom, ok := d.alike[string(key)]; ok {
 		c.dom = slices.Clone(dom)
 		d.choices[deployment] = c
@@ -180,28 +179,58 @@ func (d *Draft) revise(c *choices, dom []uint64, a, b int) (lost, left bool) {
 	mine, theirs := c.of(dom, a), c.of(dom, b)
 	mineAsks, theirsAsk := d.m.requires(va.pkg, vb.pkg), d.m.requires(vb.pkg, va.pkg)
 	stays := !vb.planned && has(theirs, vb.stay)
+	keep := stays && !va.planned && has(mine, va.stay) // va.stay needs no partner
+	switch {
+	case mineAsks == nil && theirsAsk == nil:
+		return false, true
+	case mineAsks == nil:
+		// Only b asks: a release of a has a partner when some release of b left accepts it.
+		var accepted [releaseWords]uint64
+		if len(mine) <= releaseWords {
+			releases := len(d.m.in.Packages[va.pkg].Releases)
+			each(theirs, func(y int) bool {
+				from, to := max(int(theirsAsk.from[y]), 0), min(int(theirsAsk.to[y]), releases)
+				for i := from / 64; i*64 < to; i++ {
+					accepted[i] |= span(i, from, to)
+				}
+				return true
+			})
+			if keep {
+				put(accepted[:], va.stay)
+			}
+			for w := range mine {
+				lost = lost || mine[w]&^accepted[w] != 0
+				mine[w] &= accepted[w]
+				left = left || mine[w] != 0
+			}
+			return lost, left
+		}
+	}
 	releases := len(d.m.in.Packages[vb.pkg].Releases)
+	lowest, highest := bounds(theirs)
 	for w := range mine {
 		for rest := mine[w]; rest != 0; rest &= rest - 1 {
 			x := w*64 + bits.TrailingZeros64(rest)
-			if stays && x == va.stay && !va.planned {
+			if keep && x == va.stay {
 				continue
 			}
 			from, to := 0, releases
 			if mineAsks != nil {
 				from, to = max(int(mineAsks.from[x]), 0), min(int(mineAsks.to[x]), releases)
 			}
-			var accept []uint64 // the releases of b that accept x; nil for all
-			if theirsAsk != nil {
-				accept = d.m.met(vb.pkg, theirsAsk, x)
-			}
-			partner := false
-			for i := from / 64; i*64 < to && !partner; i++ {
-				word := theirs[i] & span(i, from, to)
-				if accept != nil {
-					word &= accept[i]
+			partner := theirsAsk == nil && (from <= lowest && lowest < to || from <= highest && highest < to)
+			if !partner && from <= highest && lowest < to {
+				var accept []uint64 // the releases of b that accept x; nil for all
+				if theirsAsk != nil {
+					accept = d.m.met(vb.pkg, theirsAsk, x)
 				}
-				partner = word != 0
+				for i := from / 64; i*64 < to && !partner; i++ {
+					word := theirs[i] & span(i, from, to)
+					if accept != nil {
+						word &= accept[i]
+					}
+					partner = word != 0
+				}
 			}
 			if !partner {
 				mine[w] &^= 1 << (x % 64)
@@ -211,4 +240,22 @@ func (d *Draft) revise(c *choices, dom []uint64, a, b int) (lost, left bool) {
 		left = left || mine[w] != 0
 	}
 	return lost, left
+}
+
+// releaseWords is up to how many words of releases a package is revised without allocating.
+const releaseWords = 8
+
+// bounds are the lowest and highest member of a set that is not empty.
+func bounds(set []uint64) (lowest, highest int) {
+	lowest = -1
+	for i, w := range set {
+		if w == 0 {
+			continue
+		}
+		if lowest < 0 {
+			lowest = i*64 + bits.TrailingZeros64(w)
+		}
+		highest = i*64 + 63 - bits.LeadingZeros64(w)
+	}
+	return lowest, highest
 }

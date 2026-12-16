@@ -3,6 +3,7 @@ package rules
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -127,11 +128,27 @@ func BenchmarkSettle(b *testing.B) {
 		in := worst(s)
 		plan := Starting(in)
 		b.Run(s.name, func(b *testing.B) {
+			added := 0
 			for b.Loop() {
-				if _, faults := Settle(in, plan); len(faults) != 0 {
-					b.Fatal(faults[0])
-				}
+				_, faults := Settle(in, plan)
+				added = len(faults)
 			}
+			// Above nought only where the policy ran into its bound on the search.
+			b.ReportMetric(float64(added), "added")
 		})
+	}
+}
+
+// Where the bound on the search is reached, the plan still keeps rule 3 and its slots.
+func TestTheLargestInputsGiveLawfulPlans(t *testing.T) {
+	for _, s := range shapes {
+		in := worst(s)
+		plan := Starting(in)
+		if !lawful(in, plan) {
+			t.Errorf("%s: the starting plan of %d upgrades is not lawful", s.name, len(plan))
+		}
+		if settled, _ := Settle(in, plan); !lawful(in, settled) || !slices.Equal(settled[:len(plan)], plan) {
+			t.Errorf("%s: the check did not keep the starting plan", s.name)
+		}
 	}
 }

@@ -74,7 +74,7 @@ func (d *Draft) closingSets(deployment, pkg, advisory int) (sets [][]Upgrade, co
 // found for one with slots to spare for any other, it is as small as any for the next, and no
 // search is needed if the plan still has room for it.
 func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, costly, cut bool) {
-	key := d.signature(deployment)
+	key := d.signature(deployment, nil)
 	key = binary.AppendUvarint(key, uint64(pkg))
 	for _, w := range allowed {
 		key = binary.LittleEndian.AppendUint64(key, w)

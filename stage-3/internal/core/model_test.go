@@ -459,7 +459,7 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 			m.now.criticality[d], m.now.windows[d] = c, []int{w, (w + 1) % 7}
 		case 7:
 			slots := rng.Intn(6)
-			planWithoutMemory(g, day, slots)
+			comparePlansWithoutMemory(g, m, slots)
 			r = g.post(opsToken, "plans", "", fmt.Sprintf(`{"day":%d,"slots":%d}`, day, slots))
 			if r.Status == 409 {
 				g.want(r, 409, "already_planned")

@@ -293,21 +293,45 @@ func TestPlannerSeesSharingYanksAndFreezes(t *testing.T) {
 	}
 }
 
-// planWithoutMemory checks that what earlier plans found out never changes a plan: a restart or
-// an import forgets it.
-func planWithoutMemory(g *rig, day int64, slots int) {
+// comparePlansWithoutMemory checks that what earlier plans found out never changes a plan, since
+// a restart or an import forgets it, and that the quick plans keep the rules as the model reads
+// them. Nothing is carried out, so it can ask for days still to come: other windows, freezes and
+// overdue exposures with the same memory.
+func comparePlansWithoutMemory(g *rig, m *model, slots int) {
 	g.t.Helper()
-	for _, quick := range []bool{false, true} {
-		var plans [2][]rules.Upgrade
-		for i, memory := range []*rules.Memory{rules.NewMemory(), g.s.state.planMemory} {
-			in := g.s.state.plannerInput(day, slots)
-			in.Quick, in.Memory = quick, memory
-			plans[i], _ = rules.Settle(in, g.s.plan(in))
-		}
-		if !slices.Equal(plans[0], plans[1]) {
-			g.t.Fatalf("day %d, %d slots, quick %v: %v without memory, %v with it", day, slots, quick, plans[0], plans[1])
+	for name, plan := range map[string]propose{"rules.Quick": rules.Quick, "rules.Starting": rules.Starting, "the planner": g.s.plan} {
+		for _, ahead := range []int64{0, 3, 0, 100} {
+			day := m.day + ahead
+			var plans [2][]rules.Upgrade
+			for i, memory := range []*rules.Memory{rules.NewMemory(), g.s.state.planMemory} {
+				in := g.s.state.plannerInput(day, slots)
+				in.Memory = memory
+				proposed := slices.Clone(plan(in))
+				settled, faults := rules.Settle(in, proposed)
+				if name == "rules.Quick" && len(faults) > 0 {
+					g.t.Fatalf("day %d, %d slots: %v has faults %v", day, slots, proposed, faults)
+				}
+				plans[i] = slices.Clone(settled)
+			}
+			if !slices.Equal(plans[0], plans[1]) {
+				g.t.Fatalf("%s, day %d, %d slots: %v without memory, %v with it", name, day, slots, plans[0], plans[1])
+			}
+			if broken := m.brokenRule(day, slots, g.s.state.upgradeViews(plans[1])); broken != "" {
+				g.t.Fatalf("%s, day %d, %d slots: %s", name, day, slots, broken)
+			}
 		}
 	}
+}
+
+// upgradeViews shows upgrades as an answer does.
+func (s *state) upgradeViews(plan []rules.Upgrade) []wire.UpgradeView {
+	views := make([]wire.UpgradeView, len(plan))
+	for i, u := range plan {
+		p := s.packages[u.Package]
+		views[i] = wire.UpgradeView{DeploymentID: s.deployments[u.Deployment].id, Ecosystem: p.ecosystem,
+			Package: p.name, Version: p.releases[u.Release].version.String()}
+	}
+	return views
 }
 
 // What a plan remembers of packages is told by their revisions: they change with what a search

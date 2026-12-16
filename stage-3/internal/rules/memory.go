@@ -36,11 +36,9 @@ type kept struct {
 
 // answer is what a deployment can do about one package, whatever slots are left.
 type answer struct {
-	single  int       // the release one upgrade moves to, or -1
-	known   bool      // set has been looked for
-	set     []Upgrade // otherwise the set that was found, or nil
-	bounded bool      // least has been worked out
-	least   int       // how many packages that take a slot each any set moves at least; -1: no set
+	single int       // the release one upgrade moves to, or -1
+	known  bool      // set has been looked for
+	set    []Upgrade // otherwise the set that was found, or nil
 }
 
 // proof is a plan of Quick, which needs no second proof of rule 4.

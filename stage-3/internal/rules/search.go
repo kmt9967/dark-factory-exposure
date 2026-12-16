@@ -94,11 +94,6 @@ func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, co
 		}
 		set = nil
 	}
-	if d.Free() < len(d.m.in.Deployments[deployment].Running) && len(d.m.links[pkg]) > 0 {
-		if none, dear := d.beyond(d.answer(deployment, pkg, allowed), deployment, pkg, allowed); none || dear {
-			return nil, dear, false
-		}
-	}
 	sets, costly, cut := d.find(deployment, pkg, allowed, search{want: 1, bySize: true})
 	if len(sets) > 0 {
 		set = sets[0]
@@ -118,6 +113,11 @@ func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, co
 // out for lack of slots, cut that a bound was reached.
 func (d *Draft) find(deployment, pkg int, allowed []uint64, s search) (sets [][]Upgrade, costly, cut bool) {
 	i := int(d.m.pos[deployment*len(d.m.in.Packages)+pkg]) - 1
+	if len(d.m.links[pkg]) > 0 {
+		if none, dear := d.beyond(deployment, pkg, allowed); none || dear {
+			return nil, dear && d.Free() > 0, false
+		}
+	}
 	c := d.choicesOf(deployment)
 	if c.at[i] < 0 { // nothing is tied to the package: it moves alone or not at all
 		each(allowed, func(r int) bool {

@@ -11,9 +11,10 @@ type Draft struct {
 	used     int        // slots
 	slots    int        // that the plan may take
 
-	mem     *Memory // what is kept between plans, or a memory for this draft alone
-	scratch *Draft  // see clean
-	key     []byte  // for looking things up
+	mem     *Memory  // what is kept between plans, or a memory for this draft alone
+	scratch *Draft   // see clean
+	key     []byte   // for looking things up
+	closure *closure // see beyond
 
 	spent   []int32              // by deployment: the steps its searches took, see deploymentSteps
 	choices []*choices           // by deployment, built when a search first needs them

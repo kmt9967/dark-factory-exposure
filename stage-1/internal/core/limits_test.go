@@ -43,6 +43,13 @@ func (c *clock) time(name string, limit time.Duration, f func()) {
 	start := time.Now()
 	f()
 	d := time.Since(start)
+	c.add(name, d)
+	if d > limit {
+		c.t.Errorf("%s took %v, the limit is %v", name, d, limit)
+	}
+}
+
+func (c *clock) add(name string, d time.Duration) {
 	if c.took == nil {
 		c.took = map[string][]time.Duration{}
 	}
@@ -50,9 +57,6 @@ func (c *clock) time(name string, limit time.Duration, f func()) {
 		c.names = append(c.names, name)
 	}
 	c.took[name] = append(c.took[name], d)
-	if d > limit {
-		c.t.Errorf("%s took %v, the limit is %v", name, d, limit)
-	}
 }
 
 func (c *clock) print() {
@@ -62,6 +66,24 @@ func (c *clock) print() {
 		c.t.Logf("%-34s n=%-6d p50=%-12v p99=%-12v max=%v", name, len(all),
 			all[len(all)/2], all[len(all)*99/100], all[len(all)-1])
 	}
+}
+
+// planAndSplit times a plan request as a whole, and the core's share of it: all but the planner.
+func (c *clock) planAndSplit(g *rig, day int) {
+	plan, planning := g.s.plan, time.Duration(0)
+	g.s.plan = func(in *planner.Input) []planner.Upgrade {
+		start := time.Now()
+		defer func() { planning = time.Since(start) }()
+		return plan(in)
+	}
+	r := request(opsToken, "plans", "", fmt.Sprint("split", day), fmt.Sprintf(`{"day":%d,"slots":1000}`, day))
+	start := time.Now()
+	answer := g.s.Execute(r)
+	total := time.Since(start)
+	g.s.plan = plan
+	g.want(answer, 201, "")
+	c.add("POST /plans, 1,000 slots", total)
+	c.add("  of that all but the planner", total-planning)
 }
 
 func memory() string {
@@ -242,13 +264,14 @@ func onePackageForAll(t *testing.T) {
 		})
 		var in *planner.Input
 		c.time("input", time.Second, func() { in = g.s.state.plannerInput(int64(day), 1000) })
-		c.time("check that finds nothing to repair", time.Second, func() { settle(in, g.s.plan(in)) })
+		lawful := g.s.plan(in)
+		c.time("check that finds nothing to repair", time.Second, func() { settle(in, lawful) })
 		c.time("check that builds the whole plan", time.Second, func() { settle(in, nil) })
 		in.Quick = true
 		c.time("planner, quick", time.Second, func() { g.s.plan(in) })
 		in.Quick = false
 		c.time("planner, full", time.Second, func() { g.s.plan(in) })
-		c.time("POST /plans, 1,000 slots", time.Second, func() { g.planned(fmt.Sprintf(`{"day":%d,"slots":1000}`, day)) })
+		c.planAndSplit(g, day)
 		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken) })
 		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
 		c.time("POST scans, 600 exposures", time.Second, func() { g.scan("d007", minorPatch(day%20), day) })

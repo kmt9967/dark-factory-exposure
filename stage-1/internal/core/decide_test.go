@@ -137,40 +137,41 @@ func TestTokensAreReplacedAndNeverReused(t *testing.T) {
 	check()
 }
 
-// §12 in all its sentences.
+// §12: every answer from the key check on is repeated, also a refusal, whatever has changed since.
 func TestRepeatsGetTheFirstAnswer(t *testing.T) {
 	g := newRig(t)
-	first := g.postKey(feedToken, "releases", "", "k", release100)
-	refused := g.postKey(feedToken, "releases", "", "r", release100) // already released
-	g.want(refused, 409, "already_released")
-	early := g.postKey(feedToken, "exploited", "A1", "e", `{"day":5}`) // A1 comes later
-	g.want(early, 404, "not_found")
-	forbidden := g.postKey(feedToken, "plans", "", "f", `{"day":5,"slots":1}`)
-	invalid := g.postKey(feedToken, "releases", "", "i", `{"day":5}`)
+	type call struct{ token, what, id, key, body string }
+	calls := []call{
+		{feedToken, "releases", "", "k", release100},
+		{feedToken, "releases", "", "taken", release100},
+		{feedToken, "releases", "", "stale", `{"package":"libz","version":"1.0.1","day":4}`},
+		{scannerToken, "scans", "d1", "early", `{"day":5,"packages":[{"package":"libz","version":"1.1.0"}]}`},
+		{opsToken, "tokens", "", "team", `{"team_id":"t9","token":"x","day":5}`},
+		{opsToken, "tokens", "", "held", `{"team_id":"t1","token":"team-2","day":5}`},
+		{opsToken, "plans", "", "plan", `{"day":5,"slots":1}`},
+		{opsToken, "plans", "", "again", `{"day":5,"slots":2}`},
+	}
+	codes := []string{"", "already_released", "stale_time", "unknown_release", "not_found", "token_taken", "", "already_planned"}
+	first := make([]wire.Response, len(calls))
+	for i, c := range calls {
+		first[i] = g.postKey(c.token, c.what, c.id, c.key, c.body)
+		g.want(first[i], first[i].Status, codes[i])
+	}
+	g.release("libz", 50, "1.1.0") // so "early" would be accepted now
 
-	g.release("libz", 50, "1.1.0")
-	g.advise("A1", 50, 50)
-
-	check := func(token string) {
+	check := func(feedNow string) {
 		t.Helper()
-		same := func(got, want wire.Response) {
-			t.Helper()
-			if got.Status != want.Status || string(got.Body) != string(want.Body) {
-				t.Errorf("repeat got %d %s, first %d %s", got.Status, got.Body, want.Status, want.Body)
+		for i, c := range calls {
+			if c.token == feedToken {
+				c.token = feedNow
 			}
+			g.body(g.postKey(c.token, c.what, c.id, c.key, c.body), first[i].Status, string(first[i].Body))
+			// Another body is refused, and that refusal does not replace the first answer.
+			g.want(g.postKey(c.token, c.what, c.id, c.key, differentBody[c.what]), 409, "idempotency_key_reuse")
+			g.body(g.postKey(c.token, c.what, c.id, c.key, c.body), first[i].Status, string(first[i].Body))
 		}
-		same(g.postKey(token, "releases", "", "k", release100), first)
-		same(g.postKey(token, "releases", "", "k", `{ "day":5, "version":"1.0.0", "package":"libz" }`), first)
-		same(g.postKey(token, "releases", "", "r", release100), refused)
-		same(g.postKey(token, "exploited", "A1", "e", `{"day":5}`), early)
-		same(g.postKey(token, "plans", "", "f", `{"day":5,"slots":1}`), forbidden)
-		same(g.postKey(token, "releases", "", "i", `{"day":5}`), invalid)
-		for key, body := range map[string]string{"k": `{"package":"libz","version":"1.0.1","day":60}`,
-			"i": release100, "f": release100} {
-			g.want(g.postKey(token, "releases", "", key, body), 409, "idempotency_key_reuse")
-		}
-		g.want(g.postKey(token, "exploited", "A1", "k", `{"day":60}`), 409, "idempotency_key_reuse")
-		g.want(g.postKey(scannerToken, "scans", "d1", "k", `{"day":0,"packages":[]}`), 409, "stale_time")
+		g.body(g.postKey(feedNow, "releases", "", "k", `{ "day":5, "version":"1.0.0", "package":"libz" }`), 201, string(first[0].Body))
+		g.want(g.postKey(opsToken, "changes", "d1", "plan", `{"day":60,"criticality":1}`), 409, "idempotency_key_reuse")
 	}
 	check(feedToken)
 	g.want(g.post(opsToken, "tokens", "", `{"role":"feed","token":"feed-2","day":50}`), 200, "")
@@ -181,6 +182,52 @@ func TestRepeatsGetTheFirstAnswer(t *testing.T) {
 	check("feed-2")
 	g.reset(smallFleet)
 	g.want(g.postKey(feedToken, "releases", "", "k", `{"package":"other","version":"1.0.0","day":0}`), 201, "")
+}
+
+var differentBody = map[string]string{
+	"releases": `{"package":"other","version":"3.0.0","day":60}`,
+	"scans":    `{"day":60,"packages":[]}`,
+	"tokens":   `{"team_id":"t2","token":"new","day":60}`,
+	"plans":    `{"day":60,"slots":0}`,
+}
+
+func TestKeysBelongToTheirCaller(t *testing.T) {
+	g := newRig(t)
+	g.want(g.postKey(feedToken, "releases", "", "same", release100), 201, "")
+	g.want(g.postKey(scannerToken, "scans", "d1", "same", `{"day":5,"packages":[]}`), 200, "")
+	g.want(g.postKey(opsToken, "plans", "", "same", `{"day":5,"slots":0}`), 201, "")
+}
+
+// §4: what fails before the key is looked at leaves the key unused, so the caller may put the
+// cause right and send the same key again, also after a restart.
+func TestEarlyRefusalsLeaveTheKeyUnused(t *testing.T) {
+	for name, pause := range map[string]func(*rig){
+		"at once": func(*rig) {}, "after a restart": (*rig).restart, "after an import": (*rig).reimport,
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t)
+			g.want(g.postKey("nobody", "releases", "", "K", release100), 401, "unauthenticated")
+			g.want(g.postKey(feedToken, "plans", "", "K", `{"day":5,"slots":1}`), 403, "forbidden")
+			g.want(g.postKey(feedToken, "releases", "", "K", `{"package":"libz","version":"bad","day":5}`), 422, "validation_failed")
+			pause(g)
+			first := g.postKey(feedToken, "releases", "", "K", release100)
+			g.want(first, 201, "")
+			g.body(g.postKey(feedToken, "releases", "", "K", release100), 201, string(first.Body))
+
+			const flag = `{"day":5}`
+			g.want(g.postKey(feedToken, "exploited", "A9", "F", flag), 404, "not_found")
+			g.advise("A9", 50, 5)
+			pause(g)
+			flagged := g.postKey(feedToken, "exploited", "A9", "F", flag)
+			g.want(flagged, 200, "")
+			g.body(g.postKey(feedToken, "exploited", "A9", "F", flag), 200, string(flagged.Body))
+
+			// Early refusals do not touch a used key either.
+			g.want(g.postKey(feedToken, "releases", "", "K", `{"day":5}`), 422, "validation_failed")
+			g.want(g.postKey(feedToken, "plans", "", "K", `{"day":5,"slots":1}`), 403, "forbidden")
+			g.body(g.postKey(feedToken, "releases", "", "K", release100), 201, string(first.Body))
+		})
+	}
 }
 
 func TestAKeyUsedByManyAtOnceWorksOnce(t *testing.T) {

@@ -21,19 +21,18 @@ type ruling struct {
 type propose func(*planner.Input) []planner.Upgrade
 
 // decide answers a request without changing anything. It makes the checks of §4 in their order:
-// token, caller, path id, body, repeated key, stale day, and then what the request needs.
+// token, caller, path id, body, repeated key, stale day, and then what the request needs. The
+// first failure is the answer, so a request that fails before the key is looked at leaves the
+// key unused: a caller may correct it and send it again with the same key.
 func (s *state) decide(r *wire.Request, plan propose) ruling {
 	who, known := s.callerOf(r.Token)
 	if !known {
-		return ruling{answer: unauthenticated().response()} // no caller, so no key to remember
+		return ruling{answer: unauthenticated().response()}
 	}
-	first, repeated := s.answers[answerKey{who, r.Key}]
-	remember := r.Key != "" && !repeated
-
 	if no := s.admit(who, r); no != nil {
-		return ruling{answer: no.response(), caller: who, remember: remember}
+		return ruling{answer: no.response(), caller: who}
 	}
-	if repeated {
+	if first, repeated := s.answers[answerKey{who, r.Key}]; repeated {
 		if first.fingerprint != r.Fingerprint {
 			return ruling{answer: keyReuse().response(), caller: who}
 		}
@@ -41,9 +40,9 @@ func (s *state) decide(r *wire.Request, plan propose) ruling {
 	}
 	change, answer, no := s.carryOut(r, plan)
 	if no != nil {
-		return ruling{answer: no.response(), caller: who, remember: remember}
+		return ruling{answer: no.response(), caller: who, remember: true}
 	}
-	return ruling{answer: answer, caller: who, change: change, remember: remember}
+	return ruling{answer: answer, caller: who, change: change, remember: true}
 }
 
 // allowed is who may make each call (§5).

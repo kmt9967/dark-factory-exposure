@@ -35,7 +35,7 @@ type course struct {
 // openDays returns the days on which the deployment may be upgraded: bit 0 is today.
 func openDays(d *Deployment, today int64) (days uint64) {
 	for s := 0; s < lookahead; s++ {
-		if openOn(d, today+int64(s)) {
+		if d.OpenOn(today + int64(s)) {
 			days |= 1 << s
 		}
 	}

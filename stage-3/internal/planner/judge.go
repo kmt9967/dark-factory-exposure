@@ -48,8 +48,7 @@ func judgeAll(in *Input, o *outlook, newest [][]int) []judged {
 	for p := range packages {
 		packages[p].judge(in, prices, p, max(1, int(firstShare*float64(scenarios))))
 	}
-	_, lastSlot := fillSlots(in, packages)
-	prices.correct(lastSlot)
+	prices.correct(spend(in, packages).last)
 	for p := range packages {
 		packages[p].judge(in, prices, p, scenarios)
 	}
@@ -75,7 +74,7 @@ func listPairs(in *Input, newest [][]int) []judged {
 	each := func(do func(d int, days uint64, running *Running)) {
 		for d := range in.Deployments {
 			deployment := &in.Deployments[d]
-			if !openOn(deployment, in.Day) {
+			if !deployment.OpenOn(in.Day) {
 				continue
 			}
 			days := openDays(deployment, in.Day)

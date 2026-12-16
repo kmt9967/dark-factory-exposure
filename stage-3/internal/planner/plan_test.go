@@ -4,6 +4,8 @@ import (
 	"math/rand"
 	"reflect"
 	"testing"
+
+	"exposure/internal/rules"
 )
 
 // randomInput makes a small, often strange input: packages without releases, advisories that
@@ -33,6 +35,7 @@ func randomInput(rng *rand.Rand) *Input {
 		}
 		in.Packages = append(in.Packages, pkg)
 	}
+	requireAtRandom(rng, in)
 	for d := 0; d < rng.Intn(12); d++ {
 		dep := Deployment{ID: string(rune('a' + d)), Criticality: 1 + rng.Intn(5)}
 		for w := range dep.Windows {
@@ -61,84 +64,40 @@ func randomInput(rng *rand.Rand) *Input {
 	return in
 }
 
+// requireAtRandom gives some releases requirements, also ones that never hold.
+func requireAtRandom(rng *rand.Rand, in *Input) {
+	for p := range in.Packages {
+		for r := range in.Packages[p].Releases {
+			for q := range in.Packages {
+				if q == p || in.Packages[q].Shared != in.Packages[p].Shared || rng.Intn(3) > 0 {
+					continue
+				}
+				from := rng.Intn(len(in.Packages[q].Releases) + 1)
+				need := rules.Requirement{Package: q, From: from,
+					To: from + rng.Intn(len(in.Packages[q].Releases)+1-from)}
+				if rng.Intn(20) == 0 {
+					need = rules.Requirement{Package: -1}
+				}
+				requires := &in.Packages[p].Releases[r].Requires
+				*requires = append(*requires, need)
+			}
+		}
+	}
+}
+
 func TestPlanFollowsTheRulesOnStrangeInputs(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
-	for i := 0; i < 3000; i++ {
+	for i := 0; i < 5000; i++ {
 		in := randomInput(rng)
 		plan := Plan(in)
 		if plan == nil {
 			t.Fatal("an empty plan must be an empty list, not nil")
 		}
-		newest := newestOutside(in.Packages)
-		if !legal(in, newest, plan) {
-			t.Fatalf("input %d: plan %v breaks a rule", i, plan)
+		if _, faults := rules.Settle(in, plan); len(faults) > 0 {
+			t.Fatalf("input %d: plan %v: %v", i, plan, faults)
 		}
 		if again := Plan(in); !reflect.DeepEqual(plan, again) {
 			t.Fatalf("input %d: two plans for one input: %v and %v", i, plan, again)
-		}
-		if !legal(in, newest, startingPlan(in, newest)) {
-			t.Fatalf("input %d: the starting policy breaks a rule", i)
-		}
-	}
-}
-
-func TestLegalRefusesEachBrokenRule(t *testing.T) {
-	exposed := []Open{{Advisory: 0, Opened: 0, FixBy: 90}}
-	in := &Input{Day: 1, Slots: 1,
-		Packages: []Package{{Name: "a", Releases: []Release{{}, {}, {}, {Yanked: true}},
-			Advisories: []Advisory{{ID: "A", Severity: 50, Exploited: -1,
-				Inside: []bool{true, true, false, false}}}}},
-		Deployments: []Deployment{
-			{ID: "d1", Criticality: 1, Windows: [7]bool{1: true},
-				Running: []Running{{Package: 0, Release: 0, Open: exposed}}},
-			{ID: "d2", Criticality: 1, Windows: [7]bool{2: true},
-				Running: []Running{{Package: 0, Release: 0, Open: exposed}}},
-			{ID: "d3", Criticality: 1, Windows: [7]bool{1: true}},
-			{ID: "d4", Criticality: 1, Windows: [7]bool{1: true}, Frozen: []Span{{From: 0, Until: 1}},
-				Running: []Running{{Package: 0, Release: 0, Open: exposed}}}}}
-	newest := newestOutside(in.Packages)
-	cases := []struct {
-		name string
-		plan []Upgrade
-		want bool
-	}{
-		{"closes the exposure", []Upgrade{{Deployment: 0, Package: 0, Release: 2}}, true},
-		{"leaves a slot free that could close one", nil, false},
-		{"outside the windows", []Upgrade{{Deployment: 1, Package: 0, Release: 2}}, false},
-		{"frozen", []Upgrade{{Deployment: 3, Package: 0, Release: 2}}, false},
-		{"not newer", []Upgrade{{Deployment: 0, Package: 0, Release: 0}}, false},
-		{"yanked", []Upgrade{{Deployment: 0, Package: 0, Release: 3}}, false},
-		{"not released", []Upgrade{{Deployment: 0, Package: 0, Release: 4}}, false},
-		{"package not run", []Upgrade{{Deployment: 2, Package: 0, Release: 2}}, false},
-	}
-	for _, c := range cases {
-		if got := legal(in, newest, c.plan); got != c.want {
-			t.Errorf("%s: legal = %v, want %v", c.name, got, c.want)
-		}
-	}
-	in.Slots = 2
-	if legal(in, newest, []Upgrade{{Deployment: 0, Package: 0, Release: 1}, {Deployment: 0, Package: 0, Release: 2}}) {
-		t.Error("one pair upgraded twice: legal = true, want false")
-	}
-}
-
-func TestLegalCountsSlotsByRelease(t *testing.T) {
-	runs := []Running{{Package: 0, Release: 0}}
-	in := &Input{Slots: 1, Packages: []Package{{Name: "a", Releases: make([]Release, 3)}},
-		Deployments: []Deployment{{ID: "d1", Windows: [7]bool{true}, Running: runs},
-			{ID: "d2", Windows: [7]bool{true}, Running: runs}}}
-	together, apart := []Upgrade{{Deployment: 0, Package: 0, Release: 2}, {Deployment: 1, Package: 0, Release: 2}}, []Upgrade{{Deployment: 0, Package: 0, Release: 2}, {Deployment: 1, Package: 0, Release: 1}}
-	for _, c := range []struct {
-		shared          bool
-		slots           int
-		together, apart bool
-	}{{true, 1, true, false}, {true, 2, true, true}, {false, 1, false, false}, {false, 2, true, true}} {
-		in.Packages[0].Shared, in.Slots = c.shared, c.slots
-		if got := legal(in, newestOutside(in.Packages), together); got != c.together {
-			t.Errorf("shared %v, %d slots, one release: legal = %v", c.shared, c.slots, got)
-		}
-		if got := legal(in, newestOutside(in.Packages), apart); got != c.apart {
-			t.Errorf("shared %v, %d slots, two releases: legal = %v", c.shared, c.slots, got)
 		}
 	}
 }

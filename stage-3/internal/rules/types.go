@@ -17,6 +17,8 @@ type Input struct {
 	Quick       bool // other requests are waiting: use the cheap path
 	Packages    []Package
 	Deployments []Deployment // in deployment_id order
+
+	Memory *Memory // what earlier plans found out, or nil; only one plan at a time touches it
 }
 
 // Package is one package with its releases, oldest version first, and its advisories.
@@ -25,6 +27,8 @@ type Package struct {
 	Shared     bool // all upgrades of it to one release take one slot together
 	Releases   []Release
 	Advisories []Advisory
+
+	Revision uint64 // another number whenever anything in this Package changed, its indexes included
 }
 
 // Release is one released version.

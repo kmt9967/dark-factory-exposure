@@ -21,6 +21,8 @@ import (
 //
 //	docker run --rm --cpus 2 --memory 3g -e EXPOSURE_LIMITS=1 -v "$PWD":/src -w /src \
 //	    golang:1.25 go test -run TestLimits -v ./internal/core
+//
+// With EXPOSURE_LIMITS_DOC, the path of an exported state, it plans on that one too.
 func TestLimits(t *testing.T) {
 	if os.Getenv("EXPOSURE_LIMITS") == "" {
 		t.Skip("set EXPOSURE_LIMITS=1 to measure")
@@ -32,6 +34,9 @@ func TestLimits(t *testing.T) {
 	// 30 groups of 10 deployments that run the same versions, and no two that do.
 	t.Run("same packages, groups", func(t *testing.T) { samePackagesForAll(t, inGroups) })
 	t.Run("same packages, all different", func(t *testing.T) { samePackagesForAll(t, allDifferent) })
+	if path := os.Getenv("EXPOSURE_LIMITS_DOC"); path != "" {
+		t.Run("saved state", func(t *testing.T) { savedState(t, path) })
+	}
 	t.Run("every scan changes everything", func(t *testing.T) { scansChangeEverything(t) })
 	t.Run("all exposures come and go", func(t *testing.T) { comeAndGo(t) })
 }
@@ -73,7 +78,7 @@ func (c *clock) print() {
 	for _, name := range c.names {
 		all := c.took[name]
 		slices.Sort(all)
-		c.t.Logf("%-34s n=%-6d p50=%-12v p99=%-12v max=%v", name, len(all),
+		c.t.Logf("%-38s n=%-6d p50=%-12v p99=%-12v max=%v", name, len(all),
 			all[len(all)/2], all[len(all)*99/100], all[len(all)-1])
 	}
 }
@@ -97,16 +102,17 @@ func (c *clock) planAndSplit(g *rig, day int) {
 }
 
 // partsOfAPlan times what a plan is made of, with the planner as it is when others wait and when
-// nobody does.
+// nobody does. With few slots a search for sets meets their end over and over.
 func (c *clock) partsOfAPlan(g *rig, day int64) {
-	var in *rules.Input
-	c.time("input", time.Second, func() { in = g.s.state.plannerInput(day, 1000) })
-	c.time("check that builds the whole plan", time.Second, func() { rules.Settle(in, nil) })
-	for _, way := range []string{"quick", "full"} {
-		in.Quick = way == "quick"
-		var plan []rules.Upgrade
-		c.time("planner, "+way, time.Second, func() { plan = g.s.plan(in) })
-		c.time("  its check", time.Second, func() { rules.Settle(in, plan) })
+	for _, slots := range []int{1000, 100, 40, 10} {
+		var in *rules.Input
+		name := func(part string) string { return fmt.Sprintf("%d slots: %s", slots, part) }
+		c.time(name("input"), time.Second, func() { in = g.s.state.plannerInput(day, slots) })
+		c.time(name("check that builds it all"), time.Second, func() { rules.Settle(in, nil) })
+		for _, way := range []string{"quick", "full"} {
+			in.Quick = way == "quick"
+			c.time(name(way+" plan and check"), time.Second, func() { rules.Settle(in, g.s.plan(in)) })
+		}
 	}
 }
 
@@ -371,10 +377,11 @@ func onePackageForAll(t *testing.T, e version.Ecosystem) {
 	g.s.Close()
 }
 
-// together makes 50 calls at once, five times.
+// together makes 50 calls at once, five times, or until that takes far too long.
 func together(c *clock, name string, call func(i int) wire.Response) {
 	for round := range 5 {
 		var all sync.WaitGroup
+		start := time.Now()
 		c.time(name, time.Second, func() {
 			for i := range 50 {
 				all.Add(1)
@@ -387,22 +394,38 @@ func together(c *clock, name string, call func(i int) wire.Response) {
 			}
 			all.Wait()
 		})
+		if time.Since(start) > 10*time.Second {
+			return
+		}
 	}
 }
 
 // burstOfPlans asks for 50 plans at once. Their days, the ones after day, rise in the order the
-// requests are decided in, so that none is refused as stale.
+// requests are decided in, so that none is refused as stale. When each has other slots, no plan
+// is like an earlier one.
 func burstOfPlans(c *clock, g *rig, day int) {
-	var next sync.Mutex
-	together(c, "50 plans at once, all carried out", func(int) wire.Response {
-		next.Lock()
-		defer next.Unlock()
-		day++
-		r := request(opsToken, "plans", "", fmt.Sprint("plan", day), fmt.Sprintf(`{"day":%d,"slots":1000}`, day))
-		g.s.plansWaiting.Add(1) // as if all 50 stood at the service's own lock
-		defer g.s.plansWaiting.Add(-1)
-		return g.s.Execute(r)
-	})
+	for _, slots := range []struct {
+		name string
+		of   func(i int) int
+	}{
+		{"1,000 slots", func(int) int { return 1000 }},
+		{"951 to 1,000 slots", func(i int) int { return 951 + i }},
+		{"101 to 150 slots", func(i int) int { return 101 + i }},
+		{"1 to 50 slots", func(i int) int { return 1 + i }},
+	} {
+		var next sync.Mutex
+		n := 0
+		together(c, "50 plans at once, "+slots.name, func(int) wire.Response {
+			next.Lock()
+			defer next.Unlock()
+			day++
+			n++
+			r := request(opsToken, "plans", "", fmt.Sprint("plan", day), fmt.Sprintf(`{"day":%d,"slots":%d}`, day, slots.of(n%50)))
+			g.s.plansWaiting.Add(1) // as if all 50 stood at the service's own lock
+			defer g.s.plansWaiting.Add(-1)
+			return g.s.Execute(r)
+		})
+	}
 }
 
 // Which version of package p deployment d runs at first, from 20 to 49.
@@ -487,6 +510,24 @@ func samePackagesForAll(t *testing.T, runs func(d, p int) int) {
 	}
 	burstOfPlans(c, g, 100)
 	t.Logf("memory: %s", memory())
+	c.print()
+}
+
+// savedState plans on a state that was exported to a file.
+func savedState(t *testing.T, path string) {
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{t: t}
+	g := newRig(t)
+	c.time("import", 10*time.Second, func() { g.importDocument(doc) })
+	day := int(g.s.state.day)
+	for ahead := 1; ahead <= 7; ahead++ {
+		c.partsOfAPlan(g, int64(day+ahead))
+	}
+	c.planAndSplit(g, day+1)
+	burstOfPlans(c, g, day+10)
 	c.print()
 }
 

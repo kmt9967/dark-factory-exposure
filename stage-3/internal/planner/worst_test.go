@@ -112,8 +112,6 @@ func BenchmarkPlan(b *testing.B) {
 	})
 }
 
-// The search for sets is bounded, so on these inputs another look may still find one for a free
-// slot. What is planned has to stand.
 func TestPlanStandsAtTheLimits(t *testing.T) {
 	eachWorst([]int{0, 18, 1000}, func(name string, in *Input) {
 		plan := Plan(in)

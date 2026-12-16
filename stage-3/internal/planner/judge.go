@@ -45,6 +45,7 @@ func judgeAll(in *Input, o *outlook, newest [][]int) []judged {
 			}
 		}
 	}
+	meetRequirements(in, o, packages)
 	for p := range packages {
 		packages[p].judge(in, prices, p, max(1, int(firstShare*float64(scenarios))))
 	}
@@ -58,7 +59,8 @@ func judgeAll(in *Input, o *outlook, newest [][]int) []judged {
 // judge values the pairs of package p at the given prices, on its first scenarios.
 func (j *judged) judge(in *Input, prices *slotPrices, p, scenarios int) {
 	for _, c := range j.courses {
-		c.follow(j.future, scenarios, prices.upgrade(in, p, c.criticality))
+		c.price = prices.upgrade(in, p, c.criticality)
+		c.follow(j.future, scenarios)
 	}
 	for i := range j.pairs {
 		j.pairs[i].judge(j.future, scenarios, in.Deployments[j.pairs[i].deployment].Criticality)

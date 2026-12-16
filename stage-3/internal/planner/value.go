@@ -19,6 +19,8 @@ type pair struct {
 	course     *course
 	own        [lookahead]float32     // cost of its open exposures by day while it is left alone
 	late       [newestTargets]float64 // see stillLate
+	heldBack   int                    // packages that require it and do not accept its newest release
+	freed      [newestTargets]float64 // later upgrades that moving to each target no longer holds back
 	value      [newestTargets]float64 // loss avoided by moving to each target today
 }
 
@@ -27,6 +29,7 @@ type pair struct {
 // that can be upgraded on the same days at the same price shares it.
 type course struct {
 	days        uint64
+	price       [lookahead]float32     // of an upgrade, by day from today
 	criticality int                    // 0 when the package is shared: it does not change the price
 	cheapest    []float32              // by scenario and day: what upgrading on that day costs in all
 	moved       [newestTargets]float64 // what moving to each target today costs, over the scenarios
@@ -44,8 +47,7 @@ func openDays(d *Deployment, today int64) (days uint64) {
 
 // follow works the course out for every scenario: from the last day back, it keeps for every
 // version what running it costs from then on when each upgrade is made where it saves most.
-// price is that of an upgrade, by day from today.
-func (c *course) follow(f *future, scenarios int, price [lookahead]float32) {
+func (c *course) follow(f *future, scenarios int) {
 	c.cheapest = slices.Grow(c.cheapest[:0], scenarios*lookahead)[:scenarios*lookahead]
 	c.moved = [newestTargets]float64{}
 	for i := range f.scenarios[:scenarios] {
@@ -68,7 +70,7 @@ func (c *course) follow(f *future, scenarios int, price [lookahead]float32) {
 			for v := out - 1; v >= 0; v-- {
 				stay := today[v] + dailyDiscount*ahead[v]
 				ahead[v] = min(stay, best)
-				best = min(best, stay+price[s])
+				best = min(best, stay+c.price[s])
 			}
 			cheapest[s] = best
 		}
@@ -92,6 +94,7 @@ func (p *pair) prepare(today int64, o *outlook, f *future, pkg *Package) {
 // move it to each target, both with the cheapest way on afterwards.
 func (p *pair) judge(f *future, scenarios, criticality int) {
 	arrivals := f.arrivalsOn(p.running.Release)
+	companions := company * float32(p.heldBack)
 	left := 0.0
 	for i := range f.scenarios[:scenarios] {
 		arrive, cheapest := arrivals[i*lookahead:][:lookahead], p.course.cheapest[i*lookahead:][:lookahead]
@@ -99,14 +102,15 @@ func (p *pair) judge(f *future, scenarios, criticality int) {
 		for s := lookahead - 1; s > 0; s-- {
 			leave = p.own[s] + arrive[s] + dailyDiscount*leave
 			if p.days>>s&1 == 1 {
-				leave = min(leave, cheapest[s])
+				leave = min(leave, cheapest[s]+companions*p.course.price[s])
 			}
 		}
 		left += float64(p.own[0] + dailyDiscount*leave)
 	}
 	for t, target := range f.targets {
 		if target > p.running.Release {
-			avoided := (left-p.course.moved[t])/float64(scenarios) - p.late[t]
+			avoided := (left-p.course.moved[t])/float64(scenarios) - p.late[t] +
+				company*p.freed[t]*float64(p.course.price[later])
 			p.value[t] = avoided * float64(criticality)
 		}
 	}

@@ -293,7 +293,8 @@ func (m *market) join(d int, part int32, touched []bundle) []bundle {
 }
 
 // upgrades returns the plan.
-func (m *market) upgrades() (plan []Upgrade) {
+func (m *market) upgrades() []Upgrade {
+	plan := []Upgrade{}
 	for d, h := range m.hosts {
 		if h == nil {
 			continue

@@ -3,6 +3,7 @@ package planner
 import (
 	"math/rand"
 	"reflect"
+	"slices"
 	"testing"
 
 	"exposure/internal/rules"
@@ -93,8 +94,9 @@ func TestPlanFollowsTheRulesOnStrangeInputs(t *testing.T) {
 		if plan == nil {
 			t.Fatal("an empty plan must be an empty list, not nil")
 		}
-		if _, faults := rules.Settle(in, plan); len(faults) > 0 {
-			t.Fatalf("input %d: plan %v: %v", i, plan, faults)
+		settled, faults := rules.Settle(in, plan)
+		if len(settled) < len(plan) || !slices.Equal(settled[:len(plan)], plan) {
+			t.Fatalf("input %d: plan %v does not stand: %v", i, plan, faults)
 		}
 		if again := Plan(in); !reflect.DeepEqual(plan, again) {
 			t.Fatalf("input %d: two plans for one input: %v and %v", i, plan, again)

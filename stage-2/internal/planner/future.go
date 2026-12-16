@@ -17,7 +17,7 @@ func (r *random) next() float64 {
 func (r *random) pick(n int) int { return int(r.next() * float64(n)) }
 
 const (
-	newestTargets = 2 // how many of the newest releases are considered as targets
+	newestTargets = 3 // how many of the newest releases are considered as targets
 	mostReleases  = 8 // releases followed per scenario
 	// mostArrivals bounds the advisories a scenario expects a day; when more are expected, fewer
 	// but heavier ones stand for them.
@@ -43,53 +43,62 @@ type scenario struct {
 // future holds the scenarios of one package. Every pair that runs the package is judged on the
 // same scenarios, so that chance does not decide between them.
 type future struct {
-	targets   []int // the releases a plan may move to
+	newest    int   // the newest release of today
+	targets   []int // the newest releases a plan may move to, oldest first
 	scenarios []scenario
-	curves    [][]float32         // curves[a][day]: expected weight of advisory a, not overdue
+	known     []growth            // expected weight of each advisory, not overdue
 	hits      [maxStale][]float32 // per staleness: cost of arrivals, by scenario and day
 }
 
-// curve is the expected weight of a known advisory on each of the next days, for criticality 1,
-// before it is overdue.
-func (o *outlook) curve(a *Advisory, today int64) []float32 {
-	c := make([]float32, lookahead)
-	chance := o.stillToCome(float64(a.Likelihood), float64(today-a.Published))
-	for s := range c {
-		w := float64(a.Severity)
-		if a.Exploited >= 0 {
-			w *= exploitedFactor
-		} else {
-			w *= o.expectedFactor(chance, s)
-		}
-		c[s] = float32(w)
+// growth is the expected weight of advisories over the next days, for criticality 1: a steady
+// part, and one that comes as they are exploited (outlook.soon).
+type growth struct{ steady, rising float64 }
+
+func (g *growth) add(other growth, times float64) {
+	g.steady += other.steady * times
+	g.rising += other.rising * times
+}
+
+// growthOf is the expected weight of a known advisory before it is overdue.
+func (o *outlook) growthOf(a *Advisory, today int64) growth {
+	severity := float64(a.Severity)
+	if a.Exploited >= 0 {
+		return growth{steady: severity * exploitedFactor}
 	}
-	return c
+	chance := o.stillToCome(float64(a.Likelihood), float64(today-a.Published))
+	return growth{severity, severity * chance * (exploitedFactor - 1)}
 }
 
 // newFuture draws the package's scenarios.
 func (o *outlook) newFuture(in *Input, p, scenarios int) *future {
 	pkg := &in.Packages[p]
-	f := &future{curves: make([][]float32, len(pkg.Advisories))}
+	f := &future{known: make([]growth, len(pkg.Advisories))}
 	last := len(pkg.Releases) - 1
+	f.newest = last
 	for t := last; t >= 0 && len(f.targets) < newestTargets; t-- {
 		if !pkg.Releases[t].Yanked {
 			f.targets = append(f.targets, t)
 		}
 	}
 	slices.Reverse(f.targets)
-	known := make([]float32, lookahead*len(f.targets))
-	waiting := -1 // days since the last advisory that no release fixes yet
+	exposed := make([]growth, len(f.targets)) // what moving to each target leaves open
+	waiting := -1                             // days since the last advisory that no release fixes yet
 	for a := range pkg.Advisories {
+		f.known[a] = o.growthOf(&pkg.Advisories[a], in.Day)
 		for i, t := range f.targets {
 			if !pkg.Advisories[a].Inside[t] {
 				continue
 			}
-			for s, w := range f.curve(o, in, pkg, a) {
-				known[s*len(f.targets)+i] += w
-			}
+			exposed[i].add(f.known[a], 1)
 			if t == last {
 				waiting = int(in.Day - pkg.Advisories[a].Published)
 			}
+		}
+	}
+	known := make([]float32, 0, lookahead*len(f.targets)) // the same by day and target
+	for _, soon := range o.soon {
+		for _, g := range exposed {
+			known = append(known, float32(g.steady+g.rising*soon))
 		}
 	}
 	r := random(p)
@@ -97,14 +106,6 @@ func (o *outlook) newFuture(in *Input, p, scenarios int) *future {
 		f.scenarios = append(f.scenarios, o.draw(&r, p, len(f.targets), known, waiting))
 	}
 	return f
-}
-
-// curve returns the advisory's curve, computed once.
-func (f *future) curve(o *outlook, in *Input, pkg *Package, a int) []float32 {
-	if f.curves[a] == nil {
-		f.curves[a] = o.curve(&pkg.Advisories[a], in.Day)
-	}
-	return f.curves[a]
 }
 
 // draw plays one possible future of package p. Advisories and releases come at the package's
@@ -172,8 +173,8 @@ func (o *outlook) arrivalWeight(p *pattern, from int, heavier float64) []float32
 
 // arrivalsOn returns what the scenarios' advisories cost a deployment that keeps running the
 // given release, by scenario and day.
-func (f *future) arrivalsOn(release, releases int) []float32 {
-	stale := min(releases-1-release, maxStale-1) // older versions all fare the same
+func (f *future) arrivalsOn(release int) []float32 {
+	stale := min(f.newest-release, maxStale-1) // older versions all fare the same
 	if f.hits[stale] != nil {
 		return f.hits[stale]
 	}

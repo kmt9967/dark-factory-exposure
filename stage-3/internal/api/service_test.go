@@ -123,7 +123,7 @@ func TestEveryAnswer(t *testing.T) {
 	s := fresh(t)
 	same(t, s.get(200, "", "/health", ""), `{"status":"ok"}`)
 	same(t, s.post(201, "", "/releases", "feed", release("1.0.0", 0)),
-		`{"release":{"ecosystem":"plain","package":"libz","version":"1.0.0","day":0}}`)
+		`{"release":{"ecosystem":"plain","package":"libz","version":"1.0.0","day":0,"requires":[]}}`)
 	s.post(201, "", "/releases", "feed", release("1.2.0", 0))
 	same(t, s.post(201, "", "/advisories", "feed", advisory),
 		`{"advisory":{"advisory_id":"A1","ecosystem":"plain","package":"libz","ranges":[{"introduced":"1.0.0","fixed":"1.2.0"}],"severity":75,"likelihood":120,"published_day":0,"exploited_day":null}}`)
@@ -133,7 +133,7 @@ func TestEveryAnswer(t *testing.T) {
 	same(t, s.post(200, "", "/deployments/d1/scans", "scan", scan("1.0.0", 0)),
 		`{"deployment":{"deployment_id":"d1","team_id":"t1","criticality":3,"windows":[0],"packages":[{"ecosystem":"plain","package":"libz","version":"1.0.0"}],"last_scan_day":0}}`)
 	same(t, s.get(200, "", "/exposures", "team1"),
-		`{"exposures":[{"deployment_id":"d1","advisory_id":"A1","ecosystem":"plain","package":"libz","version":"1.0.0","opened_day":0,"fix_by":30,"exploited":false,"overdue":false}],"has_more":false}`)
+		`{"exposures":[{"deployment_id":"d1","advisory_id":"A1","ecosystem":"plain","package":"libz","version":"1.0.0","via":["libz"],"opened_day":0,"fix_by":30,"exploited":false,"overdue":false}],"has_more":false}`)
 	same(t, s.post(201, "", "/plans", "ops", `{"day":0,"slots":1}`),
 		`{"plan":{"day":0,"slots":1,"upgrades":[{"deployment_id":"d1","ecosystem":"plain","package":"libz","version":"1.2.0"}]}}`)
 	same(t, s.get(200, "", "/summary", "ops"),

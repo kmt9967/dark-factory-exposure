@@ -11,7 +11,8 @@ import (
 
 // ruling is what a request comes to. Nothing has changed yet when it is made.
 type ruling struct {
-	answer   wire.Response
+	answer   wire.Response // without its body when repeats is set
+	repeats  *answer       // the first answer to the key, when there is one to give again
 	caller   caller
 	change   *event // what the request changes, nil when nothing
 	remember bool   // whether the answer is the first one to its key
@@ -36,7 +37,9 @@ func (s *state) decide(r *wire.Request, plan propose) ruling {
 		if first.fingerprint != r.Fingerprint {
 			return ruling{answer: keyReuse().response(), caller: who}
 		}
-		return ruling{answer: wire.Response{Status: first.status, Body: first.body}, caller: who}
+		return ruling{
+			answer: wire.Response{Status: first.status}, repeats: &first, caller: who,
+		}
 	}
 	change, answer, no := s.carryOut(who, r, plan)
 	if no != nil {

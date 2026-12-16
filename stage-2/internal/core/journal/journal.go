@@ -62,7 +62,7 @@ type Journal struct {
 // Open opens the journal in dir and replays its records, as Replay does. Without a journal in
 // dir it starts an empty one. What a crash left half written at the end was never acknowledged
 // and is cut off.
-func Open[R any](dir string, decode func(record []byte) (R, error), apply func(R) error) (*Journal, error) {
+func Open[R any](dir string, decode func(record []byte) (R, error), apply func(R, Place) error) (*Journal, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func syncDir(dir string) error {
 
 // Append stores one record. When it returns nil, the record survives the end of the process.
 // When it returns an error, the record is not part of the journal.
-func (j *Journal) Append(record []byte) error {
+func (j *Journal) Append(record []byte) (Place, error) {
 	j.frame = appendFrame(j.frame[:0], frameRecord, record)
 	if _, err := j.file.WriteAt(j.frame, j.size); err != nil {
 		// The next record overwrites what was written of this one. Cutting it off as well
@@ -149,27 +149,25 @@ func (j *Journal) Append(record []byte) error {
 		if cut := j.file.Truncate(j.size); cut != nil {
 			log.Printf("journal: cutting off a failed write: %v", cut)
 		}
-		return err
+		return Place{}, err
 	}
 	j.size += int64(len(j.frame))
 	j.unsynced.Store(true)
-	j.keep(record)
-	return nil
+	return j.keep(record), nil
 }
 
 // keep adds a stored record to the part that is ready to be shipped.
-func (j *Journal) keep(record []byte) {
+func (j *Journal) keep(record []byte) Place {
 	j.pending = appendRecord(j.pending, record)
-	if len(j.pending) >= blockSize {
-		j.seal()
+	at := Place{
+		block:  int32(len(j.blocks)),
+		offset: int32(len(j.pending) - len(record)), length: int32(len(record)),
 	}
-}
-
-func (j *Journal) seal() {
-	if len(j.pending) > 0 {
+	if len(j.pending) >= blockSize {
 		j.blocks = append(j.blocks, compress(j.pending))
 		j.pending = j.pending[:0]
 	}
+	return at
 }
 
 // Blocks returns the whole journal. The result stays valid and unchanged while the journal
@@ -212,7 +210,7 @@ func (j *Journal) startSyncing() {
 }
 
 // load reads the file from the start and leaves j ready to append.
-func load[R any](j *Journal, decode func([]byte) (R, error), apply func(R) error) error {
+func load[R any](j *Journal, decode func([]byte) (R, error), apply func(R, Place) error) error {
 	r := bufio.NewReaderSize(j.file, 1<<20)
 	head := make([]byte, len(signature))
 	if _, err := io.ReadFull(r, head); err != nil || string(head) != signature {

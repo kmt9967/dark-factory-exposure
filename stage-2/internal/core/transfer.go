@@ -15,7 +15,7 @@ import (
 func (s *Service) Reset(f wire.Fleet) error {
 	r := &record{Event: &event{Reset: resetOf(f)}}
 	fresh := newState()
-	if err := fresh.apply(r); err != nil {
+	if err := fresh.apply(r, journal.Place{}); err != nil {
 		return err
 	}
 	data, err := encodeRecord(r)

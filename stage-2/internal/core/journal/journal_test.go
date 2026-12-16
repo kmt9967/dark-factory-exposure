@@ -15,7 +15,7 @@ func asText(r []byte) (string, error) { return string(r), nil }
 func open(t *testing.T, dir string) (*Journal, []string) {
 	t.Helper()
 	var got []string
-	j, err := Open(dir, asText, func(r string) error { got = append(got, r); return nil })
+	j, err := Open(dir, asText, func(r string, _ Place) error { got = append(got, r); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestRecordsComeBackInOrder(t *testing.T) {
 		for range n {
 			r := fmt.Sprintf("%d:%s", len(want), bytes.Repeat([]byte("x"), size))
 			want = append(want, r)
-			if err := j.Append([]byte(r)); err != nil {
+			if _, err := j.Append([]byte(r)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -124,7 +124,7 @@ func TestAnUnfinishedReplacementIsIgnored(t *testing.T) {
 func TestOpenRefusesWhatItCannotRead(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, fileName), []byte("something else entirely"), 0o644)
-	nothing := func(string) error { return nil }
+	nothing := func(string, Place) error { return nil }
 	if _, err := Open(dir, asText, nothing); err == nil {
 		t.Error("opened a file that is not a journal")
 	}
@@ -134,7 +134,7 @@ func TestOpenRefusesWhatItCannotRead(t *testing.T) {
 	}
 	j.Close()
 	no := errors.New("no")
-	if _, err := Open(dir, asText, func(string) error { return no }); !errors.Is(err, no) {
+	if _, err := Open(dir, asText, func(string, Place) error { return no }); !errors.Is(err, no) {
 		t.Errorf("a record that cannot be applied: %v", err)
 	}
 	if _, err := Open(dir, func([]byte) (string, error) { return "", no }, nothing); !errors.Is(err, no) {
@@ -163,7 +163,7 @@ func TestReplayKeepsTheOrder(t *testing.T) {
 	no := errors.New("no")
 	for _, last := range []int{0, 1, 57, 119, 120} {
 		next := 0
-		err := Replay(blocks, asText, func(r string) error {
+		err := Replay(blocks, asText, func(r string, _ Place) error {
 			if r != fmt.Sprint(next) {
 				t.Fatalf("got %s, want %d", r, next)
 			}
@@ -177,4 +177,69 @@ func TestReplayKeepsTheOrder(t *testing.T) {
 			t.Errorf("ended after %d of %d: %v", next, last, err)
 		}
 	}
+}
+
+// Every record is found again at its place, wherever it has moved to since.
+func TestPlacesStayRight(t *testing.T) {
+	dir := t.TempDir()
+	j, _ := open(t, dir)
+	var want []string
+	var places []Place
+	add := func(n int) {
+		for range n {
+			r := fmt.Sprintf("%d:%s:end %d", len(want), bytes.Repeat([]byte("x"), 900), len(want))
+			at, err := j.Append([]byte(r))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, places = append(want, r), append(places, at)
+		}
+	}
+	check := func() {
+		t.Helper()
+		for i := 0; i < len(want); i += 1 + i%53 { // reading one unpacks its block
+			whole, err := j.Find(places[i])()
+			if err != nil || string(whole) != want[i] {
+				t.Fatalf("record %d: %q, %v", i, whole, err)
+			}
+			end := fmt.Sprint("end ", i)
+			if tail, err := j.Find(places[i].Tail(len(end)))(); err != nil || string(tail) != end {
+				t.Fatalf("the end of record %d: %q, %v", i, tail, err)
+			}
+		}
+	}
+	again := func() {
+		t.Helper()
+		j.Close()
+		places = nil
+		var err error
+		if j, err = Open(dir, asText, func(_ string, at Place) error { places = append(places, at); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(700)
+	check()
+	before := j.Find(places[699])
+	add(400) // the youngest records become a block
+	if r, err := before(); err != nil || string(r) != want[699] {
+		t.Errorf("found before, read after: %q, %v", r, err)
+	}
+	check()
+	again()
+	check()
+	add(400)
+	check()
+
+	blocks := j.Blocks()
+	j.Close()
+	var err error
+	if j, err = Create(dir, blocks); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	add(10)
+	check()
+	again()
+	check()
+	j.Close()
 }

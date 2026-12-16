@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"exposure/internal/core/journal"
 	"exposure/internal/planner"
 	"exposure/internal/version"
 )
@@ -139,10 +140,12 @@ type answerKey struct {
 }
 
 // answer is the first response to a key, which every repeat gets again (§12).
+// The body stays in the journal, which holds it compressed: the answers of a quarter are larger
+// than all the rest of the state.
 type answer struct {
 	fingerprint [sha256.Size]byte
 	status      int
-	body        []byte
+	body        journal.Place
 }
 
 func newState() *state {

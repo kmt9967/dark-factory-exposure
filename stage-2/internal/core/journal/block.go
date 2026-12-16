@@ -49,7 +49,7 @@ func (b Block) Records(each func(record []byte) error) error {
 	if err != nil {
 		return err
 	}
-	return eachRecord(content, each)
+	return eachRecord(content, func(_ int, record []byte) error { return each(record) })
 }
 
 // content unpacks the block.
@@ -62,20 +62,21 @@ func (b Block) content() ([]byte, error) {
 	return all.Bytes(), nil
 }
 
-func eachRecord(content []byte, each func(record []byte) error) error {
-	for len(content) > 0 {
-		if len(content) < 4 {
+// eachRecord passes every record of a block's content to each, with its offset there.
+func eachRecord(content []byte, each func(offset int, record []byte) error) error {
+	for at := 0; at < len(content); {
+		if len(content)-at < 4 {
 			return errBlock
 		}
-		length := uint64(binary.LittleEndian.Uint32(content))
-		content = content[4:]
-		if uint64(len(content)) < length {
+		length := int(binary.LittleEndian.Uint32(content[at:]))
+		at += 4
+		if len(content)-at < length {
 			return errBlock
 		}
-		if err := each(content[:length:length]); err != nil {
+		if err := each(at, content[at:at+length:at+length]); err != nil {
 			return err
 		}
-		content = content[length:]
+		at += length
 	}
 	return nil
 }

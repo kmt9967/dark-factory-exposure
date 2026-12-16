@@ -5,10 +5,11 @@ import (
 	"runtime"
 )
 
-// Replay passes every record of the blocks to apply, in order, as decode reads it. Unpacking and
+// Replay passes every record of the blocks to apply, in order, as decode reads it, with its
+// place in a journal that is made from the blocks. Unpacking and
 // decoding is nearly all of the work, so that is done for several blocks at the same time:
 // decode is called concurrently. A record given to decode stays valid for as long as it is used.
-func Replay[R any](blocks []Block, decode func(record []byte) (R, error), apply func(R) error) error {
+func Replay[R any](blocks []Block, decode func(record []byte) (R, error), apply func(R, Place) error) error {
 	_, err := replay(func(yield func(part) bool) {
 		for _, b := range blocks {
 			if !yield(part{block: b}) {
@@ -27,10 +28,14 @@ type part struct {
 
 // replay returns the parts as blocks, besides doing what Replay does. After an error it still
 // goes through all parts, so that parts has always run to its end when replay returns.
-func replay[R any](parts iter.Seq[part], decode func([]byte) (R, error), apply func(R) error) ([]Block, error) {
+func replay[R any](parts iter.Seq[part], decode func([]byte) (R, error), apply func(R, Place) error) ([]Block, error) {
+	type found struct {
+		record R
+		place  Place // but for its block
+	}
 	type outcome struct {
 		block   Block
-		records []R
+		records []found
 		err     error
 	}
 	prepare := func(p part) (o outcome) {
@@ -43,9 +48,10 @@ func replay[R any](parts iter.Seq[part], decode func([]byte) (R, error), apply f
 				return o
 			}
 		}
-		o.err = eachRecord(content, func(record []byte) error {
+		o.err = eachRecord(content, func(offset int, record []byte) error {
 			r, err := decode(record)
-			o.records = append(o.records, r)
+			at := Place{offset: int32(offset), length: int32(len(record))}
+			o.records = append(o.records, found{r, at})
 			return err
 		})
 		return o
@@ -69,10 +75,11 @@ func replay[R any](parts iter.Seq[part], decode func([]byte) (R, error), apply f
 			continue
 		}
 		failed = o.err
-		blocks = append(blocks, o.block)
 		for i := 0; i < len(o.records) && failed == nil; i++ {
-			failed = apply(o.records[i])
+			o.records[i].place.block = int32(len(blocks))
+			failed = apply(o.records[i].record, o.records[i].place)
 		}
+		blocks = append(blocks, o.block)
 	}
 	return blocks, failed
 }

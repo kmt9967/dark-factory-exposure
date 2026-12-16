@@ -1,28 +1,28 @@
 package core
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"exposure/internal/core/journal"
 	"exposure/internal/version"
 )
 
 // apply makes a record part of the state. It is the only way the state changes, for a request
 // being answered just as for a restart and an import, so all three lead to the same state. Its
 // errors mean that the record does not belong to this state: never after a decision, only with
-// a journal this service did not write.
-func (s *state) apply(r *record) error {
+// a journal this service did not write. The place is the record's in the journal.
+func (s *state) apply(r *record, at journal.Place) error {
 	if r.Event != nil {
 		if err := s.applyEvent(r.Event); err != nil {
 			return err
 		}
 	}
 	if r.Key != "" {
-		a := answer{status: r.Status, body: bytes.Clone(r.Body)}
+		a := answer{status: r.Status, body: at.Tail(len(r.Body))}
 		if copy(a.fingerprint[:], r.Fingerprint) != len(a.fingerprint) {
 			return fmt.Errorf("the answer to key %q has no fingerprint", r.Key)
 		}

@@ -221,7 +221,7 @@ func restartRaw(t *testing.T, doc []byte, summary string) {
 	g.dir = t.TempDir()
 	g.open()
 	for _, b := range blocks {
-		if err := b.Records(g.s.journal.Append); err != nil {
+		if err := b.Records(func(r []byte) error { _, err := g.s.journal.Append(r); return err }); err != nil {
 			t.Fatal(err)
 		}
 	}

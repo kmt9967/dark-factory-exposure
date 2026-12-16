@@ -65,6 +65,22 @@ func (s *Service) Close() error { return s.journal.Close() }
 
 // Execute answers one of the POSTs that change state. When it returns, the answer is durable.
 func (s *Service) Execute(r wire.Request) wire.Response {
+	answer, readBody := s.answer(&r)
+	if readBody == nil {
+		return answer
+	}
+	body, err := readBody()
+	if err != nil { // only damaged memory can get here: the block was read or written before
+		log.Printf("reading an answer: %v", err)
+		return refuse(500, wire.CodeInternal, "the first answer cannot be read").response()
+	}
+	answer.Body = body
+	return answer
+}
+
+// answer decides a request and commits the decision. For a repeated request it returns how to
+// read the body of the first answer, which may take a moment and needs no lock.
+func (s *Service) answer(r *wire.Request) (answer wire.Response, readBody func() ([]byte, error)) {
 	plan := s.plan
 	if r.Op == wire.OpPlan {
 		s.plansWaiting.Add(1)
@@ -81,9 +97,12 @@ func (s *Service) Execute(r wire.Request) wire.Response {
 	}
 	defer s.deciding.Unlock()
 
-	ruling := s.state.decide(&r, plan)
+	ruling := s.state.decide(r, plan)
+	if ruling.repeats != nil {
+		return ruling.answer, s.journal.Find(ruling.repeats.body)
+	}
 	if !ruling.remember {
-		return ruling.answer
+		return ruling.answer, nil
 	}
 	err := s.commit(&record{
 		Caller: ruling.caller, Key: r.Key, Fingerprint: r.Fingerprint[:],
@@ -91,9 +110,9 @@ func (s *Service) Execute(r wire.Request) wire.Response {
 	})
 	if err != nil {
 		log.Printf("storing an answer: %v", err)
-		return storageFailed().response()
+		return storageFailed().response(), nil
 	}
-	return ruling.answer
+	return ruling.answer, nil
 }
 
 // commit stores a record and then applies it. An error means that neither happened. The caller
@@ -103,13 +122,14 @@ func (s *Service) commit(r *record) error {
 	if err != nil {
 		return err
 	}
-	if err := s.journal.Append(data); err != nil {
+	at, err := s.journal.Append(data)
+	if err != nil {
 		return err
 	}
 	s.changes++
 	s.visible.Lock()
 	defer s.visible.Unlock()
-	if err := s.state.apply(r); err != nil {
+	if err := s.state.apply(r, at); err != nil {
 		// decide accepts only what apply can do. If they disagree the state can no longer be
 		// trusted to follow the journal, and going on would only spread that.
 		panic(fmt.Sprintf("a decided change cannot be applied: %v", err))

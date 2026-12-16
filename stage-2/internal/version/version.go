@@ -1,50 +1,97 @@
-// Package version holds the version numbers of released software: their one text form,
+// Package version holds the versions of released software: what each ecosystem accepts as one,
 // their order, and the ranges an advisory covers.
+//
+// Every ecosystem has a file of its own, which turns a text into a key. Keys compare byte by
+// byte in the ecosystem's order, so the order is worked out once, when a version is read, and
+// versions that are written differently but are the same have the same key.
 package version
 
 import (
+	"encoding/binary"
 	"errors"
-	"strconv"
+	"fmt"
 	"strings"
 )
 
-// maxDigits bounds each component, so a component always fits a uint32.
-const maxDigits = 9
+// MaxLength is the greatest number of characters in a version, in every ecosystem.
+const MaxLength = 64
 
-// ErrSyntax reports a text that is not MAJOR.MINOR.PATCH.
-var ErrSyntax = errors.New("not a version of the form MAJOR.MINOR.PATCH")
+// V is a version of some ecosystem, as it was written. Comparing two of them with == compares
+// the texts too: use Compare or Key to tell whether they are the same version.
+type V struct{ text, key string }
 
-// V is a version. Versions are comparable with ==, and V can be a map key.
-type V struct{ Major, Minor, Patch uint32 }
+// errSyntax is what the ecosystems answer to a text that is not a version of theirs.
+var errSyntax = errors.New("not a version")
 
-// Parse reads the only accepted text form: three numbers of 1 to 9 digits without leading
-// zeros, joined by dots, and nothing else.
-func Parse(s string) (V, error) {
-	major, rest, ok := strings.Cut(s, ".")
+// Parse reads a version of the ecosystem. It accepts exactly the texts the specification
+// describes.
+func Parse(e Ecosystem, text string) (V, error) {
+	if len(text) > MaxLength {
+		return V{}, fmt.Errorf("a version has at most %d characters", MaxLength)
+	}
+	// Keys are mostly short, so this room spares the allocations of growing one.
+	key, ok := make([]byte, 0, 32), false
+	switch e {
+	case Plain:
+		key, ok = plainKey(key, text)
+	case Wren:
+		key, ok = wrenKey(key, text)
+	case Heron:
+		key, ok = heronKey(key, text)
+	case Crane:
+		key, ok = craneKey(key, text)
+	}
 	if !ok {
-		return V{}, ErrSyntax
+		return V{}, fmt.Errorf("%w of the ecosystem %s", errSyntax, e)
 	}
-	minor, patch, ok := strings.Cut(rest, ".")
-	if !ok {
-		return V{}, ErrSyntax
-	}
-	a, okA := number(major)
-	b, okB := number(minor)
-	c, okC := number(patch)
-	if !okA || !okB || !okC {
-		return V{}, ErrSyntax
-	}
-	return V{a, b, c}, nil
+	return V{text: text, key: string(key)}, nil
 }
 
-// number reads one component. strconv is too lenient here: it accepts signs and zeros in front.
+// Compare is negative when v is older than w, positive when it is newer, and zero when they are
+// the same version. Both must be of one ecosystem.
+func (v V) Compare(w V) int { return strings.Compare(v.key, w.key) }
+
+// Key is equal for two versions of one ecosystem exactly when they are the same version. It is
+// not text.
+func (v V) Key() string { return v.key }
+
+// String is the version as it was written.
+func (v V) String() string { return v.text }
+
+// Range is the versions from Introduced (included) to Fixed (excluded). A nil bound is open.
+type Range struct{ Introduced, Fixed *V }
+
+// Contains tells whether v lies inside the range.
+func (r Range) Contains(v V) bool {
+	return (r.Introduced == nil || v.Compare(*r.Introduced) >= 0) &&
+		(r.Fixed == nil || v.Compare(*r.Fixed) < 0)
+}
+
+// The pieces that several ecosystems share.
+
+// maxDigits bounds every run of digits that is compared as a number, so each fits a uint32.
+const maxDigits = 9
+
+// appendNumber adds a number to a key: four bytes, the highest first, compare as the number
+// does.
+func appendNumber(key []byte, n uint32) []byte { return binary.BigEndian.AppendUint32(key, n) }
+
+// number reads a decimal number without a sign or leading zeros. strconv accepts both.
 func number(s string) (uint32, bool) {
-	if len(s) == 0 || len(s) > maxDigits || (s[0] == '0' && len(s) > 1) {
+	if len(s) > 1 && s[0] == '0' {
+		return 0, false
+	}
+	return digits(s)
+}
+
+// digits reads a run of 1 to 9 digits, which may have leading zeros.
+func digits(s string) (uint32, bool) {
+	if len(s) == 0 || len(s) > maxDigits {
 		return 0, false
 	}
 	var n uint32
 	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
+		if !isDigit(s[i]) {
 			return 0, false
 		}
 		n = n*10 + uint32(s[i]-'0')
@@ -52,62 +99,16 @@ func number(s string) (uint32, bool) {
 	return n, true
 }
 
-// Compare is negative when v is older than w, zero when they are equal, positive when newer.
-func (v V) Compare(w V) int {
-	switch {
-	case v.Major != w.Major:
-		return order(v.Major, w.Major)
-	case v.Minor != w.Minor:
-		return order(v.Minor, w.Minor)
-	default:
-		return order(v.Patch, w.Patch)
+// epoch splits a text at the separator after its epoch. Without one the epoch is 0.
+func epoch(text, separator string) (n uint32, rest string, ok bool) {
+	before, after, found := strings.Cut(text, separator)
+	if !found {
+		return 0, text, true
 	}
+	n, ok = number(before)
+	return n, after, ok
 }
 
-func order(a, b uint32) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	default:
-		return 0
-	}
-}
+func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 
-// String gives the text form that Parse reads.
-func (v V) String() string {
-	return string(v.append(make([]byte, 0, 3*maxDigits+2)))
-}
-
-func (v V) append(b []byte) []byte {
-	b = strconv.AppendUint(b, uint64(v.Major), 10)
-	b = append(b, '.')
-	b = strconv.AppendUint(b, uint64(v.Minor), 10)
-	b = append(b, '.')
-	return strconv.AppendUint(b, uint64(v.Patch), 10)
-}
-
-// MarshalText makes a version its text form wherever it is stored.
-func (v V) MarshalText() ([]byte, error) { return v.append(nil), nil }
-
-// UnmarshalText is strict in the same way as Parse.
-func (v *V) UnmarshalText(text []byte) error {
-	parsed, err := Parse(string(text))
-	if err == nil {
-		*v = parsed
-	}
-	return err
-}
-
-// Range is the versions from Introduced (included) to Fixed (excluded). A nil bound is open.
-type Range struct {
-	Introduced *V `json:"introduced"`
-	Fixed      *V `json:"fixed"`
-}
-
-// Contains tells whether v lies inside the range.
-func (r Range) Contains(v V) bool {
-	return (r.Introduced == nil || v.Compare(*r.Introduced) >= 0) &&
-		(r.Fixed == nil || v.Compare(*r.Fixed) < 0)
-}
+func isLetter(c byte) bool { return 'A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' }

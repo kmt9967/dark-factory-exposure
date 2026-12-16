@@ -296,8 +296,8 @@ func onePackageForAll(t *testing.T, e version.Ecosystem) {
 		var in *rules.Input
 		c.time("input", time.Second, func() { in = g.s.state.plannerInput(int64(day), 1000) })
 		lawful := g.s.plan(in)
-		c.time("check that finds nothing to repair", time.Second, func() { settle(in, lawful) })
-		c.time("check that builds the whole plan", time.Second, func() { settle(in, nil) })
+		c.time("check that finds nothing to repair", time.Second, func() { rules.Settle(in, lawful) })
+		c.time("check that builds the whole plan", time.Second, func() { rules.Settle(in, nil) })
 		in.Quick = true
 		c.time("planner, quick", time.Second, func() { g.s.plan(in) })
 		in.Quick = false

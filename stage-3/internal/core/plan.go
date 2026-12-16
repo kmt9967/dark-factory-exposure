@@ -17,7 +17,7 @@ func (s *state) upgrades(day int64, slots int, plan propose) []rules.Upgrade {
 	if err != nil {
 		log.Printf("plan for day %d: %v", day, err)
 	}
-	lawful, faults := settle(in, proposed)
+	lawful, faults := rules.Settle(in, proposed)
 	if len(faults) > 0 {
 		log.Printf("plan for day %d: the planner's answer was repaired: %d faults, first: %s",
 			day, len(faults), faults[0])
@@ -25,7 +25,7 @@ func (s *state) upgrades(day int64, slots int, plan propose) []rules.Upgrade {
 	return lawful
 }
 
-// ask turns a panic of the planner into an empty proposal, which settle then completes.
+// ask turns a panic of the planner into an empty proposal, which rules.Settle then completes.
 func ask(plan propose, in *rules.Input) (proposed []rules.Upgrade, err error) {
 	defer func() {
 		if p := recover(); p != nil {

@@ -72,7 +72,7 @@ func TestUnlawfulPlansAreRepaired(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := planRig(t, nil)
 			in := g.s.state.plannerInput(c.day, int(c.slots))
-			got, faults := settle(in, c.proposed)
+			got, faults := rules.Settle(in, c.proposed)
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("%v, want %v", got, c.want)
 			}
@@ -240,7 +240,7 @@ func TestSlotsAreSharedByPackageAndVersion(t *testing.T) {
 		"all that can be closed is closed": {9, everyHeron, 3, 6},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, faults := settle(g.s.state.plannerInput(0, c.slots), c.proposed)
+			got, faults := rules.Settle(g.s.state.plannerInput(0, c.slots), c.proposed)
 			if len(got) != c.want+c.added || len(faults) != len(c.proposed)-c.want+c.added {
 				t.Errorf("%v with %d faults", got, len(faults))
 			}
@@ -259,7 +259,7 @@ func TestRepairsKnowFreezesAndYanks(t *testing.T) {
 	g.yank("heron", "libz", "2", 0)
 	g.want(g.post(opsToken, "freezes", "", `{"deployment_id":"d2","from":7,"until":7,"day":0}`), 201, "")
 	u := func(d, r int) rules.Upgrade { return rules.Upgrade{Deployment: d, Release: r} }
-	got, faults := settle(g.s.state.plannerInput(7, 5), []rules.Upgrade{u(0, 1), u(1, 2)})
+	got, faults := rules.Settle(g.s.state.plannerInput(7, 5), []rules.Upgrade{u(0, 1), u(1, 2)})
 	if want := []rules.Upgrade{u(0, 2), u(2, 2)}; !reflect.DeepEqual(got, want) || len(faults) != 4 {
 		t.Errorf("%v, faults %v", got, faults)
 	}
@@ -277,9 +277,13 @@ func TestPlannerSeesSharingYanksAndFreezes(t *testing.T) {
 	in := g.s.state.plannerInput(4, 1)
 	var got []string
 	for _, p := range in.Packages {
-		got = append(got, fmt.Sprintf("%s %v %v", p.Name, p.Shared, p.Releases))
+		got = append(got, fmt.Sprintf("%s %v", p.Name, p.Shared))
+		for _, r := range p.Releases {
+			got = append(got, fmt.Sprintf("released on %d, yanked %v", r.Day, r.Yanked))
+		}
 	}
-	if want := []string{"z true [{0 false}]", "z false [{0 false}]", "a true [{0 true} {0 false}]"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"z true", "released on 0, yanked false", "z false", "released on 0, yanked false",
+		"a true", "released on 0, yanked true", "released on 0, yanked false"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("packages %v, want %v", got, want)
 	}
 	if want := []rules.Span{{From: 2, Until: 4}, {From: 9, Until: 9}}; !reflect.DeepEqual(in.Deployments[0].Frozen, want) {

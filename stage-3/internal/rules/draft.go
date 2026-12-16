@@ -9,6 +9,11 @@ type Draft struct {
 	planned  []int32    // by deployment and package: the release it moves to plus one
 	taken    [][]uint64 // by package, for shared ones: the releases with a slot
 	used     int        // slots
+	slots    int        // that the plan may take
+
+	mem     *Memory // what is kept between plans, or a memory for this draft alone
+	scratch *Draft  // see clean
+	key     []byte  // for looking things up
 
 	spent   []int32              // by deployment: the steps its searches took, see deploymentSteps
 	choices []*choices           // by deployment, built when a search first needs them
@@ -19,8 +24,19 @@ type Draft struct {
 
 // NewDraft starts an empty plan.
 func NewDraft(in *Input) *Draft {
+	return draftOn(index(in))
+}
+
+func draftOn(m *model) *Draft {
+	in := m.in
+	mem := in.Memory
+	if mem == nil {
+		mem = NewMemory()
+	} else {
+		mem.sync(in)
+	}
 	return &Draft{
-		m: index(in), upgrades: []Upgrade{},
+		m: m, upgrades: []Upgrade{}, slots: in.Slots, mem: mem,
 		planned: make([]int32, len(in.Deployments)*len(in.Packages)),
 		taken:   make([][]uint64, len(in.Packages)),
 		spent:   make([]int32, len(in.Deployments)),
@@ -29,7 +45,7 @@ func NewDraft(in *Input) *Draft {
 }
 
 // Free is how many slots are left.
-func (d *Draft) Free() int { return d.m.in.Slots - d.used }
+func (d *Draft) Free() int { return d.slots - d.used }
 
 // Upgrades is the plan so far, in the order of the additions.
 func (d *Draft) Upgrades() []Upgrade { return d.upgrades }

@@ -78,7 +78,11 @@ func (d *Draft) choicesOf(deployment int) *choices {
 	}
 
 	key := d.signature(deployment, nil)
-	if dom, ok := d.alike[string(key)]; ok {
+	known := d.mem.choices
+	if d.Free() <= 0 {
+		known = d.alike
+	}
+	if dom, ok := known[string(key)]; ok {
 		c.dom = slices.Clone(dom)
 		d.choices[deployment] = c
 		return c
@@ -109,10 +113,18 @@ func (d *Draft) choicesOf(deployment int) *choices {
 		put(dom, v.stay)
 	}
 	d.propagate(c, c.dom, all, nil)
-	if d.alike == nil {
-		d.alike = map[string][]uint64{}
+	if d.Free() <= 0 {
+		if d.alike == nil {
+			d.alike = map[string][]uint64{}
+		}
+		d.alike[string(key)] = slices.Clone(c.dom)
+	} else {
+		d.mem.grow(len(key) + 8*len(c.dom) + 64)
+		if d.mem.choices == nil {
+			d.mem.choices = map[string][]uint64{}
+		}
+		d.mem.choices[string(key)] = slices.Clone(c.dom)
 	}
-	d.alike[string(key)] = slices.Clone(c.dom)
 	d.choices[deployment] = c
 	return c
 }

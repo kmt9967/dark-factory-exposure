@@ -10,7 +10,16 @@ import (
 // deployment break a requirement together, and fills what rule 4 does not let stay free as
 // Quick does. It returns what it had to correct.
 func Settle(in *Input, proposed []Upgrade) (plan []Upgrade, faults []string) {
-	d := NewDraft(in)
+	// What Quick has just made it has proven to keep rule 4. Rule 3 is checked all the same.
+	var d *Draft
+	proven := false
+	if mem := in.Memory; mem != nil && mem.quick.m != nil && mem.quick.m.in == in {
+		d = draftOn(mem.quick.m)
+		proven = slices.Equal(mem.quick.plan, proposed) && d.slots == in.Slots
+		mem.quick = proof{}
+	} else {
+		d = NewDraft(in)
+	}
 	fault := func(u Upgrade, problem string) { faults = append(faults, fmt.Sprintf("%+v: %s", u, problem)) }
 
 	// The upgrades that are fine by themselves, put on the plan's books to be judged together.
@@ -62,7 +71,7 @@ func Settle(in *Input, proposed []Upgrade) (plan []Upgrade, faults []string) {
 		}
 	}
 
-	if d.Free() > 0 && d.wastes() {
+	if !(proven && len(faults) == 0) && d.Free() > 0 && d.wastes() {
 		lawful := len(d.upgrades)
 		d.fill()
 		for _, u := range d.upgrades[lawful:] {

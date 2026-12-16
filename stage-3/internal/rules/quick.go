@@ -13,6 +13,9 @@ import (
 func Quick(in *Input) []Upgrade {
 	d := NewDraft(in)
 	d.fill()
+	if in.Memory != nil {
+		in.Memory.quick = proof{d.m, slices.Clone(d.upgrades)}
+	}
 	return d.upgrades
 }
 
@@ -21,6 +24,7 @@ type wanted struct {
 	order    uint64 // the heaviest first, then by deployment
 	running  *Running
 	releases []uint64 // those newer than what runs that close one of the exposures
+	none     bool     // no set closes any of them
 }
 
 func (d *Draft) wantedByWeight() []wanted {
@@ -48,7 +52,7 @@ func (d *Draft) wantedByWeight() []wanted {
 			}
 			trim(releases, running.Release+1, len(in.Packages[pkg].Releases))
 			if count(releases) > 0 {
-				all = append(all, wanted{uint64(math.MaxUint32-heaviest)<<32 | uint64(i), running, releases})
+				all = append(all, wanted{order: uint64(math.MaxUint32-heaviest)<<32 | uint64(i), running: running, releases: releases})
 			}
 		}
 	}
@@ -81,30 +85,30 @@ func (d *Draft) fill() {
 		if d.planned[deployment*n+pkg] != 0 {
 			continue
 		}
-		if d.excluded(deployment, pkg, p.releases) {
-			continue
-		}
-		if release := first(w.movable(deployment, p.running), p.releases); release >= 0 {
-			one[0] = Upgrade{deployment, pkg, release}
+		if a := d.answer(deployment, pkg, p.releases); a.single >= 0 {
+			one[0] = Upgrade{deployment, pkg, a.single}
 			d.Add(one[:])
 		}
 	}
 	for {
 		added, costly := false, false
-		for _, p := range all {
+		for i := range all {
+			p := &all[i]
 			if d.Free() <= 0 {
 				return
 			}
 			deployment, pkg := int(p.order&math.MaxUint32), p.running.Package
-			if d.planned[deployment*n+pkg] != 0 {
+			if p.none || d.planned[deployment*n+pkg] != 0 {
 				continue
 			}
-			set, dear := d.some(w, deployment, pkg, p.releases)
+			set, dear := d.pick(w, deployment, pkg, p.releases)
 			costly = costly || dear
 			if set != nil {
 				d.Add(set)
 				added = true
 			}
+			// What has no set now gets none by adding to the plan.
+			p.none = set == nil && !dear
 		}
 		// Only a release that joined the plan since can bring a set within the slots.
 		if !added || !costly {
@@ -113,9 +117,80 @@ func (d *Draft) fill() {
 	}
 }
 
-// some is a set that moves the package to an allowed release and that Allows accepts, any one,
-// or nil. costly tells that there may be one with more slots free. Deployments that run the
-// same, with the same on the plan, share the answer.
+// answer is what the deployment can do for the package as the plan stands, however many slots
+// are left. It depends on nothing but what the deployment runs and is planned to run, the
+// packages and the releases asked for, so it is kept for the next plan under those.
+func (d *Draft) answer(deployment, pkg int, allowed []uint64) *answer {
+	key := d.signature(deployment, d.key[:0])
+	key = binary.AppendUvarint(key, uint64(pkg))
+	for _, word := range allowed {
+		key = binary.LittleEndian.AppendUint64(key, word)
+	}
+	d.key = key
+	if a := d.mem.answers[string(key)]; a != nil {
+		return a
+	}
+	s := d.clean(deployment)
+	w := walk{d: s}
+	a := &answer{single: first(w.movable(deployment, d.m.runs(deployment, pkg)), allowed)}
+	d.mem.grow(len(key) + 80)
+	if d.mem.answers == nil {
+		d.mem.answers = map[string]*answer{}
+	}
+	d.mem.answers[string(key)] = a
+	return a
+}
+
+// clean is a draft with no limit of slots and no release taken, that has on its plan what this
+// one has for the deployment.
+func (d *Draft) clean(deployment int) *Draft {
+	s := d.scratch
+	if s == nil {
+		in := d.m.in
+		s = &Draft{m: d.m, mem: d.mem, slots: math.MaxInt, planned: make([]int32, len(d.planned)),
+			taken: make([][]uint64, len(in.Packages)), spent: make([]int32, len(in.Deployments)),
+			choices: make([]*choices, len(in.Deployments))}
+		d.scratch = s
+	}
+	n := len(d.m.in.Packages)
+	copy(s.planned[deployment*n:(deployment+1)*n], d.planned[deployment*n:])
+	s.spent[deployment], s.choices[deployment] = 0, nil
+	return s
+}
+
+// pick is a set that moves the package to an allowed release and that Allows accepts, or nil.
+// costly tells that there may be one with more slots free.
+func (d *Draft) pick(w *walk, deployment, pkg int, allowed []uint64) (set []Upgrade, costly bool) {
+	a := d.answer(deployment, pkg, allowed)
+	switch {
+	case a.single >= 0:
+		set = []Upgrade{{deployment, pkg, a.single}}
+	case len(d.m.links[pkg]) == 0:
+		return nil, false
+	default:
+		if !a.known {
+			s := d.clean(deployment)
+			found, _, _ := s.seek(&walk{d: s}, deployment, pkg, allowed)
+			a.set, a.known = found, true
+			d.mem.grow(24 * len(found))
+		}
+		if a.set == nil {
+			return nil, false
+		}
+		set = slices.Clone(a.set)
+		for i := range set {
+			set[i].Deployment = deployment
+		}
+	}
+	if d.Allows(set) {
+		return set, false
+	}
+	// Too few slots are free for that one: look for another that fits.
+	return d.some(w, deployment, pkg, allowed)
+}
+
+// some is pick by looking, with the slots that are left. Deployments that run the same, with
+// the same on the plan, share the answer for as long as the draft lives.
 func (d *Draft) some(w *walk, deployment, pkg int, allowed []uint64) (set []Upgrade, costly bool) {
 	if d.excluded(deployment, pkg, allowed) {
 		return nil, false
@@ -143,10 +218,23 @@ func (d *Draft) some(w *walk, deployment, pkg int, allowed []uint64) (set []Upgr
 		if d.Allows(set) {
 			return set, false
 		}
-		set = nil
 	}
-	cut, sure := false, true
-	tries := 0
+	set, costly, cut := d.seek(w, deployment, pkg, allowed)
+	if !costly && !cut {
+		if d.quick == nil {
+			d.quick = map[string][]Upgrade{}
+		}
+		d.quick[string(key)] = set
+	}
+	return set, costly
+}
+
+// seek finds a set: by following what the release forces, and if that fails by searching.
+func (d *Draft) seek(w *walk, deployment, pkg int, allowed []uint64) (set []Upgrade, costly, cut bool) {
+	if d.excluded(deployment, pkg, allowed) {
+		return nil, false, false
+	}
+	sure, tries := true, 0
 	each(allowed, func(release int) bool {
 		if tries++; tries > followTries {
 			sure = false
@@ -164,13 +252,7 @@ func (d *Draft) some(w *walk, deployment, pkg int, allowed []uint64) (set []Upgr
 			set = sets[0]
 		}
 	}
-	if !costly && !cut {
-		if d.quick == nil {
-			d.quick = map[string][]Upgrade{}
-		}
-		d.quick[string(key)] = set
-	}
-	return set, costly
+	return set, costly, cut
 }
 
 // excluded tells that the deployment's choices, where a search has narrowed them already,

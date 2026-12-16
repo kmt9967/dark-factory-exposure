@@ -10,32 +10,23 @@ var dailyDiscount = float32(math.Exp(-1.0 / meanRemaining))
 // the pair is left as it is today and once for each target it may move to. On each later window
 // the pair may be upgraded at the price of a slot. The value of today's slot is the mean
 // difference between leaving the pair and the best target.
-func (c *candidate) judge(in *Input, o *outlook, f *future, price float64) {
+//
+// It plays the scenarios from first up to end; those before first must have been played already.
+func (c *candidate) judge(in *Input, o *outlook, f *future, price float64, first, end int) {
 	deployment, pkg := &in.Deployments[c.deployment], &in.Packages[c.pkg]
 	slot := float32(price / float64(deployment.Criticality)) // costs are for criticality 1
 
-	// What the open exposures cost while the pair is left alone.
-	var own [lookahead]float32
-	for _, open := range c.running.Open {
-		curve := f.curve(o, in, pkg, open.Advisory)
-		late := int(min(max(open.FixBy-in.Day+1, 0), lookahead))
-		for s, w := range curve[:late] {
-			own[s] += w
-		}
-		for s, w := range curve[late:] {
-			own[late+s] += overdueFactor * w
-		}
+	if c.own == nil {
+		c.own = ownCost(in, o, f, pkg, c.running)
 	}
 	var window [lookahead]bool
 	for s := range window {
 		window[s] = deployment.Windows[(in.Day+int64(s))%7]
 	}
 	arrivals := f.arrivalsOn(c.running.Release, len(pkg.Releases))
-	var moved [newestTargets]float64
-	left := 0.0
-	for i := range f.scenarios {
-		left += f.scenarios[i].follow(&own, arrivals[i*lookahead:(i+1)*lookahead],
-			&window, slot, moved[:len(f.targets)])
+	for i := first; i < end; i++ {
+		c.left += f.scenarios[i].follow(c.own, arrivals[i*lookahead:(i+1)*lookahead],
+			&window, slot, c.moved[:len(f.targets)])
 	}
 
 	best := -1
@@ -43,7 +34,7 @@ func (c *candidate) judge(in *Input, o *outlook, f *future, price float64) {
 		if c.closes && !closesAny(pkg, c.running, f.targets[t]) {
 			continue // rule 4 needs an upgrade that closes something
 		}
-		if best < 0 || moved[t] < moved[best] {
+		if best < 0 || c.moved[t] < c.moved[best] {
 			best = t
 		}
 	}
@@ -51,7 +42,24 @@ func (c *candidate) judge(in *Input, o *outlook, f *future, price float64) {
 		return // only an older release closes anything: keep the quick choice and value
 	}
 	c.target = f.targets[best]
-	c.value = (left - moved[best]) / float64(len(f.scenarios)) * float64(deployment.Criticality)
+	c.value = (c.left - c.moved[best]) / float64(end) * float64(deployment.Criticality)
+}
+
+// ownCost is what the pair's open exposures cost on each day while it is left alone, for
+// criticality 1.
+func ownCost(in *Input, o *outlook, f *future, pkg *Package, running *Running) *[lookahead]float32 {
+	var own [lookahead]float32
+	for _, open := range running.Open {
+		curve := f.curve(o, in, pkg, open.Advisory)
+		late := int(min(max(open.FixBy-in.Day+1, 0), lookahead)) // first overdue day from today
+		for s, w := range curve[:late] {
+			own[s] += w
+		}
+		for s, w := range curve[late:] {
+			own[late+s] += overdueFactor * w
+		}
+	}
+	return &own
 }
 
 // follow returns the cost of leaving the pair alone today and adds to moved the cost of moving

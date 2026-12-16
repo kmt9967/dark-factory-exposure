@@ -43,8 +43,8 @@ type scenario struct {
 type future struct {
 	targets   []int // the releases a plan may move to
 	scenarios []scenario
-	curves    [][]float32       // curves[a][day]: expected weight of advisory a, not overdue
-	hits      map[int][]float32 // per running release: cost of arrivals, by scenario and day
+	curves    [][]float32         // curves[a][day]: expected weight of advisory a, not overdue
+	hits      [maxStale][]float32 // per staleness: cost of arrivals, by scenario and day
 }
 
 // curve is the expected weight of a known advisory on each of the next days, for criticality 1,
@@ -67,7 +67,7 @@ func (o *outlook) curve(a *Advisory, today int64) []float32 {
 // newFuture draws the package's scenarios.
 func (o *outlook) newFuture(in *Input, p, scenarios int) *future {
 	pkg := &in.Packages[p]
-	f := &future{hits: map[int][]float32{}, curves: make([][]float32, len(pkg.Advisories))}
+	f := &future{curves: make([][]float32, len(pkg.Advisories))}
 	last := len(pkg.Releases) - 1
 	for t := max(0, last-newestTargets+1); t <= last; t++ {
 		f.targets = append(f.targets, t)
@@ -168,21 +168,21 @@ func (o *outlook) arrivalWeight(p *pattern, from int, heavier float64) []float32
 // arrivalsOn returns what the scenarios' advisories cost a deployment that keeps running the
 // given release, by scenario and day.
 func (f *future) arrivalsOn(release, releases int) []float32 {
-	if cost, ok := f.hits[release]; ok {
-		return cost
+	stale := min(releases-1-release, maxStale-1) // older versions all fare the same
+	if f.hits[stale] != nil {
+		return f.hits[stale]
 	}
 	cost := make([]float32, len(f.scenarios)*lookahead)
 	for i := range f.scenarios {
 		row := cost[i*lookahead : (i+1)*lookahead]
 		for _, a := range f.scenarios[i].arrivals {
-			stale := releases - 1 - release + a.before - len(f.targets)
-			if a.pattern.covers[min(stale, maxStale-1)] {
+			if a.pattern.covers[min(stale+a.before-len(f.targets), maxStale-1)] {
 				for s := a.day; s < lookahead; s++ {
 					row[s] += a.weight[s]
 				}
 			}
 		}
 	}
-	f.hits[release] = cost
+	f.hits[stale] = cost
 	return cost
 }

@@ -15,13 +15,17 @@ func Plan(in *Input) []Upgrade {
 	return startingPlan(in, newest)
 }
 
-// The work of judging is fixed by design: each candidate costs one unit per scenario, and so
-// does each package's preparation in units of preparation.
+// The work of judging is fixed by design. Playing one scenario for one candidate costs one unit;
+// drawing one scenario of one package costs some more.
 const (
-	workUnits       = 60000 // candidates times scenarios
-	mostScenarios   = 96
-	fewestScenarios = 12
-	preparation     = 12 // units per scenario that a package costs
+	workUnits       = 40000
+	drawUnits       = 12
+	mostScenarios   = 160
+	fewestScenarios = 16
+	// All candidates are judged on the first scenarios, one in firstRound. Only the best, some
+	// for each slot, are judged on the others too: chance matters most where the slots run out.
+	firstRound = 4
+	perSlot    = 3
 )
 
 func bestPlan(in *Input, newest [][]int) []Upgrade {
@@ -63,17 +67,28 @@ func judgeAll(in *Input, o *outlook, candidates []candidate) {
 			packages++
 		}
 	}
-	units := len(candidates) + preparation*packages
+	// With this many scenarios, both rounds together cost workUnits.
+	best := min(len(candidates), perSlot*in.Slots)
+	units := drawUnits*packages + best + (len(candidates)-best)/firstRound
 	scenarios := min(max(workUnits/max(units, 1), fewestScenarios), mostScenarios)
-	judged := min(len(candidates), workUnits/scenarios-preparation*packages)
-	price := o.slotPrice(in)
-	ready := make([]bool, len(in.Packages))
-	for i := range candidates[:judged] {
-		c := &candidates[i]
-		if !ready[c.pkg] {
-			futures[c.pkg], ready[c.pkg] = o.newFuture(in, c.pkg, scenarios), true
-		}
-		c.judge(in, o, futures[c.pkg], price)
+	first := scenarios / firstRound
+	if units*scenarios > workUnits { // even the fewest scenarios are too many for all
+		candidates = candidates[:min(len(candidates), workUnits/scenarios)]
+		best = min(best, len(candidates))
 	}
-	sortCandidates(candidates[:judged])
+	price := o.slotPrice(in)
+	drawn := make([]bool, len(in.Packages))
+	for i := range candidates {
+		c := &candidates[i]
+		if !drawn[c.pkg] {
+			futures[c.pkg], drawn[c.pkg] = o.newFuture(in, c.pkg, scenarios), true
+		}
+		c.judge(in, o, futures[c.pkg], price, 0, first)
+	}
+	sortCandidates(candidates)
+	for i := range candidates[:best] {
+		c := &candidates[i]
+		c.judge(in, o, futures[c.pkg], price, first, scenarios)
+	}
+	sortCandidates(candidates[:best])
 }

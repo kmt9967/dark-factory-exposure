@@ -1,6 +1,9 @@
 package planner
 
-import "sort"
+import (
+	"cmp"
+	"slices"
+)
 
 // candidate is one upgrade that rule 3 allows.
 type candidate struct {
@@ -9,6 +12,12 @@ type candidate struct {
 	closes          bool // it can close an open exposure
 	target          int
 	value           float64 // loss avoided by upgrading today
+
+	// What judging has worked out so far (value.go): the cost of the open exposures by day, and
+	// sums over the scenarios played.
+	own   *[lookahead]float32
+	left  float64
+	moved [newestTargets]float64
 }
 
 // nearDays is the span over which the quick index averages an exposure's weight, so that weight
@@ -19,6 +28,13 @@ const nearDays = 7
 // With idle it lists, after them, the pairs whose upgrade closes nothing today.
 func quickCandidates(in *Input, o *outlook, newest [][]int, idle bool) []candidate {
 	var all []candidate
+	near := make([][]float64, len(in.Packages))
+	for p := range near {
+		near[p] = make([]float64, len(in.Packages[p].Advisories))
+		for a := range near[p] {
+			near[p][a] = o.nearWeight(&in.Packages[p].Advisories[a], in.Day)
+		}
+	}
 	for d := range in.Deployments {
 		deployment := &in.Deployments[d]
 		if !inWindow(deployment, in.Day) {
@@ -40,8 +56,8 @@ func quickCandidates(in *Input, o *outlook, newest [][]int, idle bool) []candida
 			}
 			saved := 0.0
 			for _, open := range running.Open {
-				if a := &pkg.Advisories[open.Advisory]; !a.Inside[c.target] {
-					saved += o.nearWeight(a, open.FixBy, in.Day)
+				if !pkg.Advisories[open.Advisory].Inside[c.target] {
+					saved += near[c.pkg][open.Advisory] * nearLateness(open.FixBy-in.Day)
 				}
 			}
 			c.value = float64(deployment.Criticality) * wait *
@@ -56,11 +72,14 @@ func quickCandidates(in *Input, o *outlook, newest [][]int, idle bool) []candida
 // sortCandidates puts the most valuable first, those that close an exposure before the others.
 // The order of equals is that of the input, so a plan is deterministic.
 func sortCandidates(all []candidate) {
-	sort.SliceStable(all, func(i, j int) bool {
-		if all[i].closes != all[j].closes {
-			return all[i].closes
+	slices.SortStableFunc(all, func(a, b candidate) int {
+		if a.closes != b.closes {
+			if a.closes {
+				return -1
+			}
+			return 1
 		}
-		return all[i].value > all[j].value
+		return cmp.Compare(b.value, a.value)
 	})
 }
 
@@ -82,16 +101,23 @@ func closingTarget(pkg *Package, running *Running, newest []int) int {
 	return target
 }
 
-// nearWeight is an open exposure's mean expected weight over the next days, for criticality 1.
-func (o *outlook) nearWeight(a *Advisory, fixBy, day int64) float64 {
+// nearWeight is an advisory's mean expected weight over the next days, for criticality 1,
+// before it is overdue.
+func (o *outlook) nearWeight(a *Advisory, day int64) float64 {
 	w := float64(a.Severity)
 	if a.Exploited >= 0 {
 		w *= exploitedFactor
 	} else if a.Likelihood > 0 {
 		w *= o.expectedFactor(float64(a.Likelihood), float64(day-a.Published), nearDays/2)
 	}
-	onTime := min(max(fixBy-day+1, 0), nearDays)
-	return w * float64(onTime+overdueFactor*(nearDays-onTime)) / nearDays
+	return w
+}
+
+// nearLateness is the mean overdue factor over the next days of an exposure that is due in the
+// given number of days.
+func nearLateness(due int64) float64 {
+	onTime := min(max(due+1, 0), nearDays)
+	return float64(onTime+overdueFactor*(nearDays-onTime)) / nearDays
 }
 
 // restartValue is what an upgrade is worth that removes weight now while new advisories, each

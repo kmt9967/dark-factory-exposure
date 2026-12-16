@@ -181,6 +181,10 @@ type planEvent struct {
 	// Moves holds two numbers for each upgrade: the deployment's place among all deployments in
 	// id order, and the number of the release it moves to.
 	Moves numbers `json:"moves"`
+
+	// answer is the body of the response. It is only there while the plan is being made: the
+	// record holds it as its Body.
+	answer *pieces
 }
 
 // yankEvent names the release by its number, as a scan does.
@@ -208,6 +212,8 @@ type record struct {
 	// to read: first Written bytes of a scan's version texts, then the answer, byte for byte.
 	Written int    `json:"written,omitempty"`
 	Body    []byte `json:"-"`
+	// Pieces tells that Body is the answer as pieces.pack stores it, and not the answer itself.
+	Pieces bool `json:"pieces,omitempty"`
 }
 
 // encodeHead returns the stored form of a record up to its Body, which follows as it is.

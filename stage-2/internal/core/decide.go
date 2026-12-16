@@ -11,7 +11,7 @@ import (
 
 // ruling is what a request comes to. Nothing has changed yet when it is made.
 type ruling struct {
-	answer   wire.Response // without its body when repeats is set
+	answer   wire.Response // without its body when repeats is set, and for a plan
 	repeats  *answer       // the first answer to the key, when there is one to give again
 	caller   caller
 	change   *event // what the request changes, nil when nothing
@@ -252,8 +252,9 @@ func (s *state) makePlan(b wire.Plan, plan propose) (*event, wire.Response, *ref
 	for _, u := range upgrades {
 		moves = append(moves, u.Deployment, s.packages[u.Package].releases[u.Release].number)
 	}
-	return &event{Plan: &planEvent{Day: b.Day, Slots: b.Slots, Moves: moves}},
-		wire.Response{Status: 201, Body: s.planBody(b, upgrades)}, nil
+	return &event{Plan: &planEvent{
+		Day: b.Day, Slots: b.Slots, Moves: moves, answer: s.planBody(b, upgrades),
+	}}, wire.Response{Status: 201}, nil
 }
 
 func (s *state) yankRelease(b wire.Yank) (*event, wire.Response, *refusal) {

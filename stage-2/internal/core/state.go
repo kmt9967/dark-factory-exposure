@@ -146,6 +146,26 @@ type answer struct {
 	fingerprint [sha256.Size]byte
 	status      int
 	body        journal.Place
+	pieces      bool // as in record
+}
+
+// read returns a function that reads the body, which can run without a lock.
+func (a answer) read(from *journal.Journal) func() ([]byte, error) {
+	stored := from.Find(a.body)
+	if !a.pieces {
+		return stored
+	}
+	return func() ([]byte, error) {
+		data, err := stored()
+		if err != nil {
+			return nil, err
+		}
+		body, err := unpack(data)
+		if err != nil {
+			return nil, err
+		}
+		return body.join(), nil
+	}
 }
 
 func newState() *state {

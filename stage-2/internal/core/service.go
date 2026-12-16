@@ -78,8 +78,8 @@ func (s *Service) Execute(r wire.Request) wire.Response {
 	return answer
 }
 
-// answer decides a request and commits the decision. For a repeated request it returns how to
-// read the body of the first answer, which may take a moment and needs no lock.
+// answer decides a request and commits the decision. For a repeated request and for a plan it
+// returns how to get the body of the answer, which may take a moment and needs no lock.
 func (s *Service) answer(r *wire.Request) (answer wire.Response, readBody func() ([]byte, error)) {
 	plan := s.plan
 	if r.Op == wire.OpPlan {
@@ -99,20 +99,25 @@ func (s *Service) answer(r *wire.Request) (answer wire.Response, readBody func()
 
 	ruling := s.state.decide(r, plan)
 	if ruling.repeats != nil {
-		return ruling.answer, s.journal.Find(ruling.repeats.body)
+		return ruling.answer, ruling.repeats.read(s.journal)
 	}
 	if !ruling.remember {
 		return ruling.answer, nil
 	}
-	err := s.commit(&record{
+	first := &record{
 		Caller: ruling.caller, Key: r.Key, Fingerprint: r.Fingerprint[:],
 		Status: ruling.answer.Status, Event: ruling.change, Body: ruling.answer.Body,
-	})
-	if err != nil {
+	}
+	if ruling.change != nil && ruling.change.Plan != nil {
+		body := ruling.change.Plan.answer
+		first.Body, first.Pieces = body.pack(), true
+		readBody = func() ([]byte, error) { return body.join(), nil }
+	}
+	if err := s.commit(first); err != nil {
 		log.Printf("storing an answer: %v", err)
 		return storageFailed().response(), nil
 	}
-	return ruling.answer, nil
+	return ruling.answer, readBody
 }
 
 // commit stores a record and then applies it. An error means that neither happened. The caller

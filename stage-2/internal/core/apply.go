@@ -22,7 +22,7 @@ func (s *state) apply(r *record, at journal.Place) error {
 		}
 	}
 	if r.Key != "" {
-		a := answer{status: r.Status, body: at.Tail(len(r.Body))}
+		a := answer{status: r.Status, body: at.Tail(len(r.Body)), pieces: r.Pieces}
 		if copy(a.fingerprint[:], r.Fingerprint) != len(a.fingerprint) {
 			return fmt.Errorf("the answer to key %q has no fingerprint", r.Key)
 		}

@@ -75,7 +75,7 @@ func listPairs(in *Input, newest [][]int) []judged {
 	each := func(do func(d int, days uint64, running *Running)) {
 		for d := range in.Deployments {
 			deployment := &in.Deployments[d]
-			if !deployment.openOn(in.Day) {
+			if !openOn(deployment, in.Day) {
 				continue
 			}
 			days := openDays(deployment, in.Day)

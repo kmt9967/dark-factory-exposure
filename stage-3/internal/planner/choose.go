@@ -21,7 +21,7 @@ func choose(in *Input, newest [][]int, packages []judged) []Upgrade {
 		for i, t := range chosen[p] {
 			if t >= 0 {
 				target := packages[p].future.targets[t]
-				plan = append(plan, Upgrade{packages[p].pairs[i].deployment, p, target})
+				plan = append(plan, Upgrade{Deployment: packages[p].pairs[i].deployment, Package: p, Release: target})
 				slots.add(p, target)
 			}
 		}
@@ -35,7 +35,7 @@ func choose(in *Input, newest [][]int, packages []judged) []Upgrade {
 			}
 			if q := &packages[p].pairs[i]; q.closes && chosen[p][i] < 0 {
 				target := closingTarget(q.running, newest[p])
-				plan = append(plan, Upgrade{q.deployment, p, target})
+				plan = append(plan, Upgrade{Deployment: q.deployment, Package: p, Release: target})
 				slots.add(p, target)
 			}
 		}

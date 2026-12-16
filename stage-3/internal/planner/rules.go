@@ -32,7 +32,7 @@ func daysToFix(severity int) int64 {
 }
 
 // openOn says whether the deployment may be upgraded on day: in one of its windows and not frozen.
-func (d *Deployment) openOn(day int64) bool {
+func openOn(d *Deployment, day int64) bool {
 	if !d.Windows[day%7] {
 		return false
 	}
@@ -117,7 +117,7 @@ func legal(in *Input, newest [][]int, plan []Upgrade) bool {
 	found := 0
 	for d := range in.Deployments {
 		deployment := &in.Deployments[d]
-		open := deployment.openOn(in.Day)
+		open := openOn(deployment, in.Day)
 		for r := range deployment.Running {
 			running := &deployment.Running[r]
 			target, taken := planned[[2]int{d, running.Package}]

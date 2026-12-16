@@ -38,7 +38,7 @@ func walk(in *Input) []Upgrade {
 	plan, slots, planned := []Upgrade{}, countSlots(in.Packages), map[[2]int]bool{}
 	for _, e := range all {
 		p := e.running.Package
-		if planned[[2]int{e.deployment, p}] || !in.Deployments[e.deployment].openOn(in.Day) {
+		if planned[[2]int{e.deployment, p}] || !openOn(&in.Deployments[e.deployment], in.Day) {
 			continue
 		}
 		for t := e.running.Release + 1; t < len(in.Packages[p].Releases); t++ {
@@ -46,7 +46,7 @@ func walk(in *Input) []Upgrade {
 				slots.used+slots.cost(p, t) <= in.Slots {
 				slots.add(p, t)
 				planned[[2]int{e.deployment, p}] = true
-				plan = append(plan, Upgrade{e.deployment, p, t})
+				plan = append(plan, Upgrade{Deployment: e.deployment, Package: p, Release: t})
 				break
 			}
 		}

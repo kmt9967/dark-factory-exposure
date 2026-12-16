@@ -36,7 +36,7 @@ func worst(used, slots int, shared, quick bool) *Input {
 			dep.Windows[w] = w == 2 || d>>w&1 == 1 // day 100 is in all of them
 		}
 		if d%5 == 0 {
-			dep.Frozen = []Span{{int64(101 + d%4), int64(104 + d%4)}}
+			dep.Frozen = []Span{{From: int64(101 + d%4), Until: int64(104 + d%4)}}
 		}
 		for k := 0; k < min(30, used); k++ {
 			p := (d*7 + k) % used
@@ -44,7 +44,7 @@ func worst(used, slots int, shared, quick bool) *Input {
 			run := Running{Package: p, Release: (d * 13) % max(1, releases-4)}
 			for a := range in.Packages[p].Advisories {
 				if in.Packages[p].Advisories[a].Inside[run.Release] {
-					run.Open = append(run.Open, Open{a, 50, int64(80 + a%60)})
+					run.Open = append(run.Open, Open{Advisory: a, Opened: 50, FixBy: int64(80 + a%60)})
 				}
 			}
 			dep.Running = append(dep.Running, run)

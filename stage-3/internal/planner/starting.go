@@ -23,7 +23,7 @@ func startingPlan(in *Input, newest [][]int) []Upgrade {
 		}
 		target := closers.oldest(p.pkg, p.advisory, p.running.Release)
 		slots.add(p.pkg, target)
-		plan = append(plan, Upgrade{p.deployment, p.pkg, target})
+		plan = append(plan, Upgrade{Deployment: p.deployment, Package: p.pkg, Release: target})
 	}
 	return plan
 }
@@ -43,7 +43,7 @@ func rankPairs(in *Input, newest [][]int) []rankedPair {
 	}
 	pairs := make([]rankedPair, 0, possible)
 	for d := range in.Deployments {
-		if !in.Deployments[d].openOn(in.Day) {
+		if !openOn(&in.Deployments[d], in.Day) {
 			continue
 		}
 		for r := range in.Deployments[d].Running {
@@ -141,7 +141,7 @@ func join(in *Input, plan []Upgrade, pairs []rankedPair) []Upgrade {
 		}
 		if a, _ := heaviest(in, p.deployment, p.running, newest[p.pkg]); a >= 0 {
 			target := closers.oldest(p.pkg, a, p.running.Release)
-			plan = append(plan, Upgrade{p.deployment, p.pkg, target})
+			plan = append(plan, Upgrade{Deployment: p.deployment, Package: p.pkg, Release: target})
 		}
 	}
 	return plan

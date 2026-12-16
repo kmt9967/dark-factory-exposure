@@ -15,26 +15,41 @@ import (
 	"exposure/internal/wire"
 )
 
-// model is the specification read literally and without care for speed: after every request it
-// works out from scratch which pairs are exposed, and keeps what every day ended with. The
-// service must agree with it. It trusts only the order of versions, which has its own tests.
+// model is the specification read literally and without care for speed: it keeps every accepted
+// change, and for each read plays those that count from the start, in the order of their moments.
+// The service must agree with it. It trusts only the order of versions, which has its own tests.
 type model struct {
-	day        int64
-	releases   map[pkgName][]*modelRelease
-	advisories map[string]wire.Advisory
-	exploited  map[string]int64
-	frozen     map[string]map[int64]bool // deployment and day
-	now        modelFleet
-	past       map[int64]modelFleet // by day, what its last request left
+	day      int64
+	accepted []modelChange // in the order they were accepted
+	releases map[pkgName][]*modelRelease
+	frozen   map[string]map[int64]bool // deployment and day
+	now      modelFleet
+	shown    map[[2]int64]modelFleet // what on has worked out since the last change
 }
 
-// modelFleet is what changes from day to day.
+// modelChange is one accepted request.
+type modelChange struct {
+	day    int64
+	change func(f modelFleet) // nil when it changes nothing that a read shows
+	flag   string             // the advisory, when it is exploited since a day
+	since  int64
+}
+
+// modelFleet is what changes from moment to moment.
 type modelFleet struct {
 	running     map[string]map[pkgName]version.V // as written in the scan
 	lastScan    map[string]int64
 	criticality map[string]int
 	windows     map[string][]int
+	advisories  map[string]modelAdvisory
 	opened      map[[2]string]int64 // deployment and advisory
+	acceptances map[[2]string][]span
+	exploited   map[string]int64
+}
+
+type modelAdvisory struct {
+	wire.Advisory
+	amended, withdrawn *int64
 }
 
 type modelRelease struct {
@@ -44,26 +59,82 @@ type modelRelease struct {
 }
 
 func newModel() *model {
-	return &model{
-		releases: map[pkgName][]*modelRelease{}, advisories: map[string]wire.Advisory{},
-		exploited: map[string]int64{}, past: map[int64]modelFleet{},
-		frozen: map[string]map[int64]bool{"d1": {}, "d2": {}, "d3": {}},
-		now: modelFleet{
-			running: map[string]map[pkgName]version.V{"d1": {}, "d2": {}, "d3": {}}, lastScan: map[string]int64{},
-			criticality: map[string]int{"d1": 3, "d2": 5, "d3": 1},
-			windows:     map[string][]int{"d1": {0}, "d2": {3, 0}, "d3": {0, 1, 2, 3, 4, 5, 6}},
-			opened:      map[[2]string]int64{},
-		},
+	m := &model{
+		releases: map[pkgName][]*modelRelease{},
+		frozen:   map[string]map[int64]bool{"d1": {}, "d2": {}, "d3": {}},
+	}
+	m.accept(modelChange{})
+	return m
+}
+
+// on returns the fleet as it was at the end of a day, as the service knew it at the end of
+// another: as if the only requests made were those it accepted before it first accepted one with
+// a day greater than known.
+func (m *model) on(day, known int64) modelFleet {
+	if f, done := m.shown[[2]int64{day, known}]; done {
+		return f
+	}
+	f := modelFleet{
+		running: map[string]map[pkgName]version.V{"d1": {}, "d2": {}, "d3": {}}, lastScan: map[string]int64{},
+		criticality: map[string]int{"d1": 3, "d2": 5, "d3": 1},
+		windows:     map[string][]int{"d1": {0}, "d2": {3, 0}, "d3": {0, 1, 2, 3, 4, 5, 6}},
+		advisories:  map[string]modelAdvisory{}, opened: map[[2]string]int64{},
+		acceptances: map[[2]string][]span{}, exploited: map[string]int64{},
+	}
+	made := m.accepted
+	if i := slices.IndexFunc(made, func(c modelChange) bool { return c.day > known }); i >= 0 {
+		made = made[:i]
+	}
+	for _, c := range made { // how an advisory was exploited is told for days before the flag
+		if c.flag != "" {
+			f.exploited[c.flag] = c.since
+		}
+	}
+	made = slices.Clone(made)
+	slices.SortStableFunc(made, func(a, b modelChange) int { return cmp.Compare(a.day, b.day) })
+	for _, c := range made {
+		if c.day <= day && c.change != nil {
+			c.change(f)
+			f.open(c.day)
+		}
+	}
+	m.shown[[2]int64{day, known}] = f
+	return f
+}
+
+// open opens and closes exposures after a change of a day.
+func (f modelFleet) open(day int64) {
+	for d, runs := range f.running {
+		for id, a := range f.advisories {
+			pair := [2]string{d, id}
+			v, affected := runs[pkgName{a.Ecosystem, a.Package}]
+			_, was := f.opened[pair]
+			switch holds := affected && inside(a, v); {
+			case holds && !was:
+				f.opened[pair] = day
+			case !holds:
+				delete(f.opened, pair)
+			}
+		}
 	}
 }
 
-// on returns the fleet as it stood at the end of a day.
-func (m *model) on(day int64) modelFleet {
-	for ; ; day-- {
-		if f, changed := m.past[day]; changed {
-			return f
+// acceptedUntil is the highest until of the acceptances that cover a day, or nil.
+func (f modelFleet) acceptedUntil(pair [2]string, day int64) (until *int64) {
+	for _, a := range f.acceptances[pair] {
+		if a.from <= day && day <= a.until && (until == nil || a.until > *until) {
+			until = &a.until
 		}
 	}
+	return until
+}
+
+// accept follows a request that was accepted.
+func (m *model) accept(c modelChange) {
+	m.accepted = append(m.accepted, c)
+	m.day = max(m.day, c.day)
+	m.shown = map[[2]int64]modelFleet{}
+	m.now = m.on(m.day, m.day)
 }
 
 // released finds the release that is the same version, however it is written.
@@ -76,30 +147,8 @@ func (m *model) released(p pkgName, v version.V) *modelRelease {
 	return nil
 }
 
-func inside(a wire.Advisory, v version.V) bool {
-	return slices.ContainsFunc(a.Ranges, func(r version.Range) bool { return r.Contains(v) })
-}
-
-// update follows a request of a day.
-func (m *model) update(day int64) {
-	m.day = day
-	for d, runs := range m.now.running {
-		for id, a := range m.advisories {
-			pair := [2]string{d, id}
-			v, affected := runs[pkgName{a.Ecosystem, a.Package}]
-			_, was := m.now.opened[pair]
-			switch holds := affected && inside(a, v); {
-			case holds && !was:
-				m.now.opened[pair] = day
-			case !holds:
-				delete(m.now.opened, pair)
-			}
-		}
-	}
-	m.past[day] = modelFleet{ // the packages of a scan and the windows are never changed in place
-		maps.Clone(m.now.running), maps.Clone(m.now.lastScan), maps.Clone(m.now.criticality),
-		maps.Clone(m.now.windows), maps.Clone(m.now.opened),
-	}
+func inside(a modelAdvisory, v version.V) bool {
+	return a.withdrawn == nil && slices.ContainsFunc(a.Ranges, func(r version.Range) bool { return r.Contains(v) })
 }
 
 // via names the top-level packages that the package can be reached from.
@@ -132,12 +181,13 @@ func (m *model) via(runs map[pkgName]version.V, target pkgName) (names []string)
 	return names
 }
 
-// exposures returns what was open at the end of a day, in an ecosystem or in all.
-func (m *model) exposures(day int64, only version.Ecosystem) (rows []wire.ExposureView, sum wire.SummaryView) {
+// exposures returns what was open at the end of a day, as known at the end of another, in an
+// ecosystem or in all.
+func (m *model) exposures(day, known int64, only version.Ecosystem) (rows []wire.ExposureView, sum wire.SummaryView) {
 	sum.Day = day
-	f := m.on(day)
+	f := m.on(day, known)
 	for pair, opened := range f.opened {
-		a := m.advisories[pair[1]]
+		a := f.advisories[pair[1]]
 		p := pkgName{a.Ecosystem, a.Package}
 		due := int64(180)
 		for severity, days := range map[int]int64{40: 90, 70: 30, 90: 7} {
@@ -145,12 +195,13 @@ func (m *model) exposures(day int64, only version.Ecosystem) (rows []wire.Exposu
 				due = min(due, days)
 			}
 		}
-		flagged, exploited := m.exploited[pair[1]]
+		since, exploited := f.exploited[pair[1]]
+		accepted := f.acceptedUntil(pair, day)
 		runs := f.running[pair[0]]
 		row := wire.ExposureView{DeploymentID: pair[0], AdvisoryID: pair[1], Ecosystem: a.Ecosystem, Package: a.Package,
 			Version: runs[p].String(), Via: append([]string{}, m.via(runs, p)...),
 			OpenedDay: opened, FixBy: opened + due,
-			Exploited: exploited && flagged <= day, Overdue: day > opened+due}
+			Exploited: exploited && since <= day, Overdue: accepted == nil && day > opened+due, AcceptedUntil: accepted}
 		if only == "" || a.Ecosystem == only {
 			rows = append(rows, row)
 		}
@@ -164,7 +215,9 @@ func (m *model) exposures(day int64, only version.Ecosystem) (rows []wire.Exposu
 			sum.Overdue++
 			w *= 5
 		}
-		sum.Risk += w
+		if accepted == nil {
+			sum.Risk += w
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].DeploymentID != rows[j].DeploymentID {
@@ -177,7 +230,7 @@ func (m *model) exposures(day int64, only version.Ecosystem) (rows []wire.Exposu
 
 // deployment shows a deployment at the end of a day.
 func (m *model) deployment(id string, day int64) wire.DeploymentView {
-	f := m.on(day)
+	f := m.on(day, m.day)
 	view := wire.DeploymentView{ID: id, TeamID: map[string]string{"d1": "t1", "d2": "t2", "d3": "t1"}[id],
 		Criticality: f.criticality[id], Windows: f.windows[id], Packages: []wire.RunningView{}}
 	if scanned, ok := f.lastScan[id]; ok {
@@ -245,10 +298,11 @@ func (p *modelPlan) requirementsHold(d string) bool {
 	return true
 }
 
-// exposing returns the advisories with an open exposure of the package on the deployment.
-func (p *modelPlan) exposing(d string, pkg pkgName) (found []wire.Advisory) {
+// exposing returns the advisories with an open exposure of the package on the deployment that is
+// not accepted.
+func (p *modelPlan) exposing(d string, pkg pkgName) (found []modelAdvisory) {
 	for pair := range p.now.opened {
-		if a := p.advisories[pair[1]]; pair[0] == d && pkg == (pkgName{a.Ecosystem, a.Package}) {
+		if a := p.now.advisories[pair[1]]; pair[0] == d && pkg == (pkgName{a.Ecosystem, a.Package}) && p.now.acceptedUntil(pair, p.day) == nil {
 			found = append(found, a)
 		}
 	}
@@ -276,7 +330,7 @@ func (p *modelPlan) closable(d string, packages []pkgName, closes bool) bool {
 			continue
 		}
 		p.moves[d][pkg] = r
-		closed := closes || slices.ContainsFunc(open, func(a wire.Advisory) bool { return !inside(a, r.version) })
+		closed := closes || slices.ContainsFunc(open, func(a modelAdvisory) bool { return !inside(a, r.version) })
 		if p.closable(d, rest, closed) {
 			return true
 		}
@@ -348,7 +402,6 @@ var (
 func compareWithModel(t *testing.T, rng *rand.Rand) {
 	g := newRig(t)
 	m := newModel()
-	m.update(0)
 	somePackage := func() pkgName { return modelPackages[rng.Intn(len(modelPackages))] }
 	someVersion := func(p pkgName) version.V {
 		texts := modelVersions[p.ecosystem]
@@ -380,7 +433,13 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 			day += int64(rng.Intn(4))
 		}
 		var r wire.Response
-		switch rng.Intn(10) {
+		accepted := modelChange{day: day}
+		someAdvisory := func() (id string, a modelAdvisory, known bool) {
+			id = fmt.Sprint("A", rng.Intn(25))
+			a, known = m.now.advisories[id]
+			return id, a, known
+		}
+		switch rng.Intn(13) {
 		case 0, 1:
 			p := somePackage()
 			v := someVersion(p)
@@ -402,7 +461,7 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 			m.releases[p] = append(m.releases[p], &modelRelease{version: v, requires: requires})
 		case 2:
 			p := somePackage()
-			a := wire.Advisory{ID: fmt.Sprint("A", rng.Intn(40)), Ecosystem: p.ecosystem, Package: p.name, Severity: rng.Intn(101), Day: day}
+			a := wire.Advisory{ID: fmt.Sprint("A", rng.Intn(25)), Ecosystem: p.ecosystem, Package: p.name, Severity: rng.Intn(101), Day: day}
 			var ranges []string
 			for range 1 + rng.Intn(2) {
 				one, text := someRange(p)
@@ -412,22 +471,94 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 			r = g.post(feedToken, "advisories", "", fmt.Sprintf(
 				`{"advisory_id":%q,"ecosystem":%q,"package":%q,"ranges":[%s],"severity":%d,"likelihood":0,"day":%d}`,
 				a.ID, a.Ecosystem, a.Package, strings.Join(ranges, ","), a.Severity, day))
-			if _, known := m.advisories[a.ID]; known {
+			if _, known := m.now.advisories[a.ID]; known {
 				g.want(r, 409, "already_exists")
 				continue
 			}
-			m.advisories[a.ID] = a
+			accepted.change = func(f modelFleet) { f.advisories[a.ID] = modelAdvisory{Advisory: a} }
 		case 3:
-			id := fmt.Sprint("A", rng.Intn(40))
-			r = g.post(feedToken, "exploited", id, fmt.Sprintf(`{"day":%d}`, day))
-			_, known := m.advisories[id]
-			if _, flagged := m.exploited[id]; !known || flagged {
-				g.want(r, map[bool]int{true: 409, false: 404}[known], map[bool]string{true: "already_exploited", false: "not_found"}[known])
+			id, a, known := someAdvisory()
+			_, flagged := m.now.exploited[id]
+			accepted.flag, accepted.since = id, day
+			body := fmt.Sprintf(`{"day":%d}`, day)
+			if rng.Intn(2) == 0 {
+				accepted.since = max(0, day-rng.Int63n(30))
+				body = fmt.Sprintf(`{"day":%d,"since":%d}`, day, accepted.since)
+			}
+			r = g.post(feedToken, "exploited", id, body)
+			if status, code := func() (int, string) {
+				switch {
+				case !known:
+					return 404, "not_found"
+				case a.withdrawn != nil:
+					return 409, "withdrawn"
+				case flagged:
+					return 409, "already_exploited"
+				case accepted.since < a.Day:
+					return 409, "before_publication"
+				}
+				return 200, ""
+			}(); code != "" {
+				g.want(r, status, code)
 				continue
 			}
-			m.exploited[id] = day
+		case 10:
+			id, a, known := someAdvisory()
+			body, change := fmt.Sprintf(`{"day":%d`, day), a
+			what := rng.Intn(3) // 0: both
+			if what != 1 {
+				change.Ranges = nil
+				var texts []string
+				for range 1 + rng.Intn(2) {
+					one, text := someRange(pkgName{cmp.Or(a.Ecosystem, version.Plain), a.Package})
+					change.Ranges, texts = append(change.Ranges, one), append(texts, text)
+				}
+				body += `,"ranges":[` + strings.Join(texts, ",") + "]"
+			}
+			if what != 2 {
+				change.Severity = rng.Intn(101)
+				body += fmt.Sprintf(`,"severity":%d`, change.Severity)
+			}
+			change.amended = &accepted.day
+			r = g.post(feedToken, "amendments", id, body+"}")
+			if !known || a.withdrawn != nil {
+				g.want(r, map[bool]int{true: 409, false: 404}[known], map[bool]string{true: "withdrawn", false: "not_found"}[known])
+				continue
+			}
+			accepted.change = func(f modelFleet) { f.advisories[id] = change }
+		case 11:
+			id, a, known := someAdvisory()
+			if rng.Intn(3) > 0 {
+				continue
+			}
+			r = g.post(feedToken, "withdrawal", id, fmt.Sprintf(`{"day":%d}`, day))
+			if !known || a.withdrawn != nil {
+				g.want(r, map[bool]int{true: 409, false: 404}[known], map[bool]string{true: "withdrawn", false: "not_found"}[known])
+				continue
+			}
+			a.withdrawn = &accepted.day
+			accepted.change = func(f modelFleet) { f.advisories[id] = a }
+		case 12:
+			d, until := deployment(), day+rng.Int63n(20)
+			id, _, _ := someAdvisory()
+			for pair := range m.now.opened { // mostly one that there is
+				if rng.Intn(4) > 0 {
+					d, id = pair[0], pair[1]
+				}
+				break
+			}
+			pair := [2]string{d, id}
+			r = g.post(opsToken, "acceptances", "", fmt.Sprintf(`{"deployment_id":%q,"advisory_id":%q,"until":%d,"day":%d}`, d, id, until, day))
+			if _, open := m.now.opened[pair]; !open {
+				g.want(r, 409, "not_exposed")
+				continue
+			}
+			accepted.change = func(f modelFleet) { f.acceptances[pair] = append(f.acceptances[pair], span{accepted.day, until}) }
 		case 4, 5:
 			d, runs, entries := deployment(), map[pkgName]version.V{}, []string{}
+			if rng.Intn(2) == 0 {
+				accepted.day = max(0, day-rng.Int63n(17))
+			}
 			unknown := false
 			for _, i := range rng.Perm(len(modelPackages)) {
 				p := modelPackages[i]
@@ -447,16 +578,20 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 				runs[p] = v
 				entries = append(entries, fmt.Sprintf("%s %s", p, v))
 			}
-			r = g.post(scannerToken, "scans", d, scanBody(int(day), entries...))
+			r = g.post(scannerToken, "scans", d, scanBody(int(accepted.day), entries...))
+			if accepted.day < m.day-14 {
+				g.want(r, 409, "stale_time")
+				continue
+			}
 			if unknown {
 				g.want(r, 409, "unknown_release")
 				continue
 			}
-			m.now.running[d], m.now.lastScan[d] = runs, day
+			accepted.change = func(f modelFleet) { f.running[d], f.lastScan[d] = runs, accepted.day }
 		case 6:
 			d, c, w := deployment(), 1+rng.Intn(5), rng.Intn(7)
 			r = g.post(opsToken, "changes", d, fmt.Sprintf(`{"day":%d,"criticality":%d,"windows":[%d,%d]}`, day, c, w, (w+1)%7))
-			m.now.criticality[d], m.now.windows[d] = c, []int{w, (w + 1) % 7}
+			accepted.change = func(f modelFleet) { f.criticality[d], f.windows[d] = c, []int{w, (w + 1) % 7} }
 		case 7:
 			slots := rng.Intn(6)
 			comparePlansWithoutMemory(g, m, slots)
@@ -497,15 +632,24 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 			}
 		}
 		g.want(r, r.Status, "")
-		m.update(day)
+		m.accept(accepted)
 		switch rng.Intn(40) {
 		case 0:
 			g.restart()
 		case 1:
 			g.reimport()
 		}
-		for _, asOf := range []int64{day, rng.Int63n(day + 1), max(0, day-rng.Int63n(5))} {
-			compareOn(g, m, asOf)
+		for id, a := range m.now.advisories {
+			got := decode[wire.AdvisoryBody](g, g.s.Advisory(opsToken, id)).Advisory
+			if want := m.advisory(a); !reflect.DeepEqual(got, want) {
+				t.Fatalf("step %d:\ngot  %+v\nwant %+v", step, got, want)
+			}
+		}
+		compareOn(g, m, wire.Moment{})
+		for _, asOf := range []int64{m.day, rng.Int63n(m.day + 1), max(0, m.day-rng.Int63n(20))} {
+			known := asOf + rng.Int63n(m.day-asOf+1)
+			compareOn(g, m, wire.Moment{AsOf: &asOf})
+			compareOn(g, m, wire.Moment{AsOf: &asOf, Known: &known})
 		}
 		if got, want := decode[wire.SummaryView](g, g.s.Summary(opsToken, wire.Moment{}, "")), m.day; got.Day != want {
 			t.Fatalf("step %d: a summary of day %d, want %d", step, got.Day, want)
@@ -513,39 +657,52 @@ func compareWithModel(t *testing.T, rng *rand.Rand) {
 	}
 }
 
-// compareOn compares all reads of the end of a day. On the highest accepted day the same answer
-// must come without as_of.
-func compareOn(g *rig, m *model, day int64) {
-	g.t.Helper()
-	asOfs := []*int64{&day}
-	if day == m.day {
-		asOfs = append(asOfs, nil)
+// advisory shows an advisory as it is now.
+func (m *model) advisory(a modelAdvisory) wire.AdvisoryView {
+	view := wire.AdvisoryView{ID: a.ID, Ecosystem: a.Ecosystem, Package: a.Package, Ranges: wire.Ranges(a.Ranges),
+		Severity: a.Severity, Likelihood: a.Likelihood, PublishedDay: a.Day, AmendedDay: a.amended, WithdrawnDay: a.withdrawn}
+	if since, flagged := m.now.exploited[a.ID]; flagged {
+		view.ExploitedDay = &since
 	}
-	for _, asOf := range asOfs {
-		for _, only := range []version.Ecosystem{"", version.Plain, version.Heron} {
-			rows, sum := m.exposures(day, only)
-			got := decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Ecosystem: only, Moment: wire.Moment{AsOf: asOf}})).Exposures
-			if len(got)+len(rows) > 0 && !reflect.DeepEqual([]wire.ExposureView(got), rows) {
-				g.t.Fatalf("end of day %d on day %d, ecosystem %q:\ngot  %+v\nwant %+v", day, m.day, only, got, rows)
-			}
-			if got := decode[wire.SummaryView](g, g.s.Summary(opsToken, wire.Moment{AsOf: asOf}, "")); got != sum {
-				g.t.Fatalf("end of day %d on day %d: %+v, want %+v", day, m.day, got, sum)
-			}
-			if len(rows) < 2 {
-				continue
-			}
-			first := rows[len(rows)/2-1]
-			page := decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 1, Ecosystem: only, Moment: wire.Moment{AsOf: asOf},
-				AfterDeployment: first.DeploymentID, AfterAdvisory: first.AdvisoryID}))
-			if !reflect.DeepEqual(page.Exposures[0], rows[len(rows)/2]) || page.HasMore != (len(rows)/2+1 < len(rows)) {
-				g.t.Fatalf("end of day %d, after %+v: %+v", day, first, page)
-			}
+	return view
+}
+
+// compareOn compares all reads of one moment.
+func compareOn(g *rig, m *model, at wire.Moment) {
+	g.t.Helper()
+	day, known := m.day, m.day
+	if at.AsOf != nil {
+		day = *at.AsOf
+	}
+	if at.Known != nil {
+		known = *at.Known
+	}
+	for _, only := range []version.Ecosystem{"", version.Plain, version.Heron} {
+		rows, sum := m.exposures(day, known, only)
+		got := decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Ecosystem: only, Moment: at})).Exposures
+		if len(got)+len(rows) > 0 && !reflect.DeepEqual([]wire.ExposureView(got), rows) {
+			g.t.Fatalf("end of day %d known on day %d, now %d, ecosystem %q:\ngot  %+v\nwant %+v", day, known, m.day, only, got, rows)
 		}
-		for d := range m.now.running {
-			got := decode[wire.DeploymentBody](g, g.s.Deployment(opsToken, d, asOf, "")).Deployment
-			if want := m.deployment(d, day); !reflect.DeepEqual(got, want) {
-				g.t.Fatalf("end of day %d on day %d:\ngot  %+v\nwant %+v", day, m.day, got, want)
-			}
+		if got := decode[wire.SummaryView](g, g.s.Summary(opsToken, at, "")); got != sum {
+			g.t.Fatalf("end of day %d known on day %d, now %d: %+v, want %+v", day, known, m.day, got, sum)
+		}
+		if len(rows) < 2 {
+			continue
+		}
+		first := rows[len(rows)/2-1]
+		page := decode[wire.ExposuresBody](g, g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 1, Ecosystem: only, Moment: at,
+			AfterDeployment: first.DeploymentID, AfterAdvisory: first.AdvisoryID}))
+		if !reflect.DeepEqual(page.Exposures[0], rows[len(rows)/2]) || page.HasMore != (len(rows)/2+1 < len(rows)) {
+			g.t.Fatalf("end of day %d, after %+v: %+v", day, first, page)
+		}
+	}
+	if at.Known != nil {
+		return
+	}
+	for d := range m.now.running {
+		got := decode[wire.DeploymentBody](g, g.s.Deployment(opsToken, d, at.AsOf, "")).Deployment
+		if want := m.deployment(d, day); !reflect.DeepEqual(got, want) {
+			g.t.Fatalf("end of day %d on day %d:\ngot  %+v\nwant %+v", day, m.day, got, want)
 		}
 	}
 }

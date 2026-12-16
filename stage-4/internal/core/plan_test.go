@@ -118,9 +118,9 @@ func TestPlannerSeesTheState(t *testing.T) {
 	if !reflect.DeepEqual(libz.Advisories[0], wantA0) || libz.Advisories[1].Exploited != -1 {
 		t.Errorf("advisories %+v", libz.Advisories)
 	}
-	want := rules.Deployment{ID: "d2", Criticality: 2, Windows: [7]bool{4: true}, LastScan: 0,
+	want := rules.Deployment{ID: "d2", Team: 1, Criticality: 2, Windows: [7]bool{4: true}, LastScan: 0,
 		Running: []rules.Running{{Package: 0, Release: 1, Open: []rules.Open{
-			{Advisory: 0, Opened: 2, FixBy: 9}, {Advisory: 1, Opened: 0, FixBy: 90}}}}}
+			{Advisory: 0, Opened: 2, FixBy: 9, AcceptedUntil: -1}, {Advisory: 1, Opened: 0, FixBy: 90, AcceptedUntil: -1}}}}}
 	if !reflect.DeepEqual(in.Deployments[1], want) {
 		t.Errorf("deployment %+v\nwant %+v", in.Deployments[1], want)
 	}

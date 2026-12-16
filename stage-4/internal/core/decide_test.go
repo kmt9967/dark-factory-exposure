@@ -14,11 +14,11 @@ const release100 = `{"package":"libz","version":"1.0.0","day":5}`
 // §4: each request below fails every check from its own on, so the code shows which came first.
 func TestChecksAreMadeInOrder(t *testing.T) {
 	g := newRig(t)
-	g.release("libz", 5, "1.0.0")
-	g.advise("A1", 50, 5)
-	g.flag("A1", 5)
-	g.postKey(feedToken, "releases", "", "used", `{"package":"used","version":"1.0.0","day":5}`)
-	g.postKey(scannerToken, "scans", "d1", "used", `{"packages":[],"day":5}`)
+	g.release("libz", 20, "1.0.0")
+	g.advise("A1", 50, 20)
+	g.flag("A1", 20)
+	g.postKey(feedToken, "releases", "", "used", `{"package":"used","version":"1.0.0","day":20}`)
+	g.postKey(scannerToken, "scans", "d1", "used", `{"packages":[],"day":20}`)
 	bad := `{"day":-1}`
 	unreleased := `{"day":%d,"packages":[{"package":"libz","version":"9.9.9"}]}`
 
@@ -29,14 +29,15 @@ func TestChecksAreMadeInOrder(t *testing.T) {
 	g.want(g.postKey(feedToken, "exploited", "none", "", bad), 404, "not_found")
 	g.want(g.postKey(scannerToken, "scans", "none", "used", bad), 404, "not_found")
 	g.want(g.postKey(scannerToken, "scans", "d1", "used", bad), 422, "validation_failed")
-	g.want(g.postKey(scannerToken, "scans", "d1", "", fmt.Sprintf(unreleased, 4)), 422, "validation_failed")
-	g.want(g.postKey(scannerToken, "scans", "d1", "used", fmt.Sprintf(unreleased, 4)), 409, "idempotency_key_reuse")
-	g.want(g.postKey(scannerToken, "scans", "d1", "new", fmt.Sprintf(unreleased, 4)), 409, "stale_time")
-	g.want(g.postKey(scannerToken, "scans", "d1", "newer", fmt.Sprintf(unreleased, 5)), 409, "unknown_release")
-	g.want(g.post(feedToken, "exploited", "A1", `{"day":4}`), 409, "stale_time")
-	g.want(g.post(feedToken, "exploited", "A1", `{"day":5}`), 409, "already_exploited")
-	g.want(g.post(opsToken, "tokens", "", `{"team_id":"t9","token":"team-1","day":4}`), 409, "stale_time")
-	g.want(g.post(opsToken, "tokens", "", `{"team_id":"t9","token":"team-1","day":5}`), 404, "not_found")
+	g.want(g.postKey(scannerToken, "scans", "d1", "", fmt.Sprintf(unreleased, 5)), 422, "validation_failed")
+	g.want(g.postKey(scannerToken, "scans", "d1", "used", fmt.Sprintf(unreleased, 5)), 409, "idempotency_key_reuse")
+	g.want(g.postKey(scannerToken, "scans", "d1", "new", fmt.Sprintf(unreleased, 5)), 409, "stale_time")
+	g.want(g.postKey(scannerToken, "scans", "d1", "newer", fmt.Sprintf(unreleased, 20)), 409, "unknown_release")
+	g.want(g.postKey(scannerToken, "scans", "d1", "newest", fmt.Sprintf(unreleased, 6)), 409, "unknown_release") // late, not stale
+	g.want(g.post(feedToken, "exploited", "A1", `{"day":19}`), 409, "stale_time")
+	g.want(g.post(feedToken, "exploited", "A1", `{"day":20}`), 409, "already_exploited")
+	g.want(g.post(opsToken, "tokens", "", `{"team_id":"t9","token":"team-1","day":19}`), 409, "stale_time")
+	g.want(g.post(opsToken, "tokens", "", `{"team_id":"t9","token":"team-1","day":20}`), 404, "not_found")
 }
 
 // §5: who may do what.
@@ -67,7 +68,7 @@ func TestCallersMayDoOnlyTheirOwn(t *testing.T) {
 	} {
 		got := [5]int{status(g.s.Deployment(c.token, "d1", nil, "")), status(g.s.Deployment(c.token, "d2", nil, "")),
 			status(g.s.Exposures(c.token, q)), status(g.s.Advisory(c.token, "none")),
-			status(g.s.Summary(c.token, nil, ""))}
+			status(g.s.Summary(c.token, wire.Moment{}, ""))}
 		if want := [5]int{c.own, c.others, c.exposures, c.advisory, c.risk}; got != want {
 			t.Errorf("%s: %v, want %v", c.token, got, want)
 		}
@@ -96,7 +97,7 @@ func TestAnswersHaveTheSpecifiedForm(t *testing.T) {
 	g.body(g.s.Deployment(team2, "d2", nil, ""), 200, `{"deployment":{"deployment_id":"d2","team_id":"t2",`+
 		`"criticality":5,"windows":[3,0],"packages":[],"last_scan_day":null}}`)
 	advisory := `{"advisory":{"advisory_id":"A1","ecosystem":"plain","package":"later","ranges":[{"introduced":null,"fixed":"1.2.0"}],` +
-		`"severity":75,"likelihood":120,"published_day":6,"exploited_day":%s}}`
+		`"severity":75,"likelihood":120,"published_day":6,"exploited_day":%s,"amended_day":null,"withdrawn_day":null}}`
 	g.body(g.post(feedToken, "advisories", "", `{"advisory_id":"A1","package":"later",
 		"ranges":[{"introduced":null,"fixed":"1.2.0"}],"severity":75,"likelihood":120,"day":6}`),
 		201, fmt.Sprintf(advisory, "null"))

@@ -80,11 +80,24 @@ func callOf(path string) (what, id string) {
 	return parts[0], ""
 }
 
-var exposedPackage = regexp.MustCompile(`("package":)("[^"]*")(,"version":"[^"]*",)("opened_day")`)
+// laterFields are what records have now and did not have in an earlier stage.
+var laterFields = []struct {
+	after *regexp.Regexp
+	with  string
+}{
+	// Nothing required anything before stage 3, so a package came from itself.
+	{regexp.MustCompile(`("package":)("[^"]*")(,"version":"[^"]*",)("opened_day")`), `$1$2$3"via":[$2],$4`},
+	{regexp.MustCompile(`("overdue":(true|false))`), `$1,"accepted_until":null`},
+	{regexp.MustCompile(`("exploited_day":(null|[0-9]+))`), `$1,"amended_day":null,"withdrawn_day":null`},
+}
 
-// withVia adds to the exposures of an earlier stage, whose releases require nothing, where they
-// come from: the package itself.
-func withVia(s string) string { return exposedPackage.ReplaceAllString(s, `$1$2$3"via":[$2],$4`) }
+// asShownNow adds to records of an earlier stage the fields they have now.
+func asShownNow(s string) string {
+	for _, f := range laterFields {
+		s = f.after.ReplaceAllString(s, f.with)
+	}
+	return s
+}
 
 func TestAnUpgradeFromStage1ContinuesTheQuarter(t *testing.T) {
 	for name, takeOver := range takenOver {
@@ -95,7 +108,7 @@ func TestAnUpgradeFromStage1ContinuesTheQuarter(t *testing.T) {
 
 			// Records are as they were, with the ecosystem beside each package.
 			withEcosystem := func(s string) string {
-				return withVia(strings.ReplaceAll(s, `"package":`, `"ecosystem":"plain","package":`))
+				return asShownNow(strings.ReplaceAll(s, `"package":`, `"ecosystem":"plain","package":`))
 			}
 			all := wire.ExposureQuery{Limit: 100}
 			g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, q.Reads["/summary"])
@@ -149,11 +162,11 @@ func TestAnUpgradeFromStage2ContinuesTheQuarter(t *testing.T) {
 
 			all := wire.ExposureQuery{Limit: 100}
 			g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, q.Reads["/summary"])
-			g.body(g.s.Exposures(opsToken, all), 200, withVia(q.Reads["/exposures"]))
+			g.body(g.s.Exposures(opsToken, all), 200, asShownNow(q.Reads["/exposures"]))
 			g.body(g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 100, Ecosystem: version.Heron}), 200,
-				withVia(q.Reads["/exposures?ecosystem=heron"]))
+				asShownNow(q.Reads["/exposures?ecosystem=heron"]))
 			for _, a := range []string{"A1", "A2", "A3", "A4"} {
-				g.body(g.s.Advisory(opsToken, a), 200, q.Reads["/advisories/"+a])
+				g.body(g.s.Advisory(opsToken, a), 200, asShownNow(q.Reads["/advisories/"+a]))
 			}
 			for _, d := range []string{"d1", "d2", "d3"} {
 				g.body(g.s.Deployment(opsToken, d, nil, ""), 200, q.Reads["/deployments/"+d])

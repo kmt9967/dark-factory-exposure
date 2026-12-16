@@ -73,14 +73,15 @@ var opsByName = map[string]wire.Op{
 	"releases": wire.OpRelease, "advisories": wire.OpAdvisory, "exploited": wire.OpExploited,
 	"scans": wire.OpScan, "changes": wire.OpChange, "tokens": wire.OpToken, "plans": wire.OpPlan,
 	"yanks": wire.OpYank, "freezes": wire.OpFreeze,
+	"amendments": wire.OpAmend, "withdrawal": wire.OpWithdraw, "acceptances": wire.OpAccept,
 }
 
 // request builds the request of a call such as ("scans", "d1").
 func request(token, what, id, key, body string) wire.Request {
 	path := "/" + what
 	switch what {
-	case "exploited":
-		path = "/advisories/" + id + "/exploited"
+	case "exploited", "amendments", "withdrawal":
+		path = "/advisories/" + id + "/" + what
 	case "scans", "changes":
 		path = "/deployments/" + id + "/" + what
 	}

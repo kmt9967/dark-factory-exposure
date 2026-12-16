@@ -26,7 +26,7 @@ func TestAPackageIsItsEcosystemAndItsName(t *testing.T) {
 			`{"ecosystem":"crane","package":"libz","version":"1.0.0"},{"ecosystem":"heron","package":"a","version":"1.0.0"},`+
 			`{"ecosystem":"plain","package":"libz","version":"1.0.0"},{"ecosystem":"wren","package":"libz","version":"1.0.0"}],`+
 			`"last_scan_day":1}}`)
-	row := `{"deployment_id":"d1","advisory_id":%q,"ecosystem":%q,"package":"libz","version":"1.0.0","via":["libz"],"opened_day":1,"fix_by":91,"exploited":false,"overdue":false}`
+	row := `{"deployment_id":"d1","advisory_id":%q,"ecosystem":%q,"package":"libz","version":"1.0.0","via":["libz"],"opened_day":1,"fix_by":91,"exploited":false,"overdue":false,"accepted_until":null}`
 	crane, wren := fmt.Sprintf(row, "C", "crane"), fmt.Sprintf(row, "W", "wren")
 	for query, want := range map[string]string{
 		"":                        `{"exposures":[` + crane + `,` + wren + `],"has_more":false}`,

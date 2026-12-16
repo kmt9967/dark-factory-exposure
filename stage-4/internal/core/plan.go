@@ -93,9 +93,9 @@ func (s *state) plannerFleet() *rules.Input {
 }
 
 // resized returns a slice of n elements, in the memory of old when that is large enough. The
-// elements may hold old values.
+// elements may hold old values. It is never nil, so that equal inputs of a planner are equal.
 func resized[T any](old []T, n int) []T {
-	if cap(old) < n {
+	if old == nil || cap(old) < n {
 		return make([]T, n)
 	}
 	return old[:n]
@@ -147,8 +147,8 @@ func (d *deployment) plannerView(running []rules.Running, open []rules.Open) rul
 }
 
 // plannerView returns the package as the planner sees it. plannerFleet keeps it until a release,
-// an advisory, what revises one, or a yank changes it, or a release of a package it requires, because it can
-// hold 600 times 3,000 entries.
+// a yank, an advisory or what revises one changes it, or a release of a package it requires,
+// because it can hold 600 times 3,000 entries.
 func (p *pkg) plannerView() *rules.Package {
 	view := &rules.Package{
 		Name:       p.name,

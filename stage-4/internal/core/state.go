@@ -28,11 +28,11 @@ type state struct {
 	used    map[tokenHash]struct{} // every token any caller holds or has held
 
 	teams       map[string]int // each with a number of its own
-	deployments []*deployment // in id order
-	packages    []*pkg        // in order of their names: pkg.index points here
-	released    []*release    // in the order they were accepted: release.number points here
-	advisories  []*advisory   // in id order: advisory.place points here
-	published   []*advisory   // in the order they were accepted: advisory.number points here
+	deployments []*deployment  // in id order
+	packages    []*pkg         // in order of their names: pkg.index points here
+	released    []*release     // in the order they were accepted: release.number points here
+	advisories  []*advisory    // in id order: advisory.place points here
+	published   []*advisory    // in the order they were accepted: advisory.number points here
 
 	planned map[int64]struct{} // the days that have a plan
 	// How many plans there are for each day of the week, and their slots together.

@@ -214,6 +214,13 @@ function cell(column, label, ...content) {
   return node;
 }
 
+// broughtBy names what a team would change to get at the package: the packages nothing else
+// there requires that reach it. Nothing to add when that is the package itself and no other.
+function broughtBy({ package: name, via }) {
+  if (via.length === 0 || (via.length === 1 && via[0] === name)) return [];
+  return [element('span', 'note', `Brought in by ${via.join(', ')}`)];
+}
+
 function row(exposure, today) {
   const id = `exposure-${exposure.deployment_id}/${exposure.advisory_id}`;
   const value = (suffix, text, className) => {
@@ -243,7 +250,7 @@ function row(exposure, today) {
   node.append(
     cell('deployment', 'Deployment', identifier(exposure.deployment_id)),
     cell('advisory', 'Advisory', identifier(exposure.advisory_id)),
-    cell('package', 'Package', value('package', `${exposure.ecosystem} ${exposure.package}`)),
+    cell('package', 'Package', value('package', `${exposure.ecosystem} ${exposure.package}`), ...broughtBy(exposure)),
     cell('version', 'Runs version', value('version', exposure.version, 'code')),
     cell('due', 'Fix by day', value('due', exposure.fix_by, 'number'),
       element('span', left < 0n ? 'note late' : 'note', when)),

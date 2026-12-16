@@ -3,7 +3,7 @@ package core
 import (
 	"cmp"
 	"math"
-	"slices"
+	"sort"
 )
 
 // What was so on earlier days, as it is known now and as it was known then.
@@ -130,13 +130,7 @@ func latest[T any](entries []T, dayOf func(*T) int64, day int64) (T, bool) {
 
 // countUpTo returns how many of the entries have a day that is not after the given one.
 func countUpTo[T any](entries []T, dayOf func(*T) int64, day int64) int {
-	n, _ := slices.BinarySearchFunc(entries, day, func(e T, day int64) int {
-		if dayOf(&e) <= day {
-			return -1
-		}
-		return 1
-	})
-	return n
+	return sort.Search(len(entries), func(i int) bool { return dayOf(&entries[i]) > day })
 }
 
 func (s *settings) onDay() int64 { return s.day }

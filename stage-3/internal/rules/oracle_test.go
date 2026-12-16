@@ -264,10 +264,9 @@ func TestStartingFollowsThePolicyOfTheSpecification(t *testing.T) {
 					t.Fatalf("seed %d after %v: added %v, the walk adds %v\n%+v", seed, plan, added, u, in)
 				}
 			} else if e, all := firstSets(in, plan); len(all) > 0 {
-				size, slots := shortest(in, plan, all)
-				cost := slotsOf(in, append(slices.Clone(plan), added...)) - slotsOf(in, plan)
+				size, _ := shortest(in, plan, all)
 				if !slices.ContainsFunc(all, func(s []Upgrade) bool { return same(s, added) }) ||
-					len(added) != size || cost != slots {
+					len(added) != size {
 					t.Fatalf("seed %d after %v: added %v, wanted a set for %+v of %d among %v\n%+v",
 						seed, plan, added, e, size, all, in)
 				}

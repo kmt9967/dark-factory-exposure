@@ -26,6 +26,7 @@ type search struct {
 	c          *choices
 	deployment int
 	want       int     // how many sets
+	bySize     bool    // any set with the fewest upgrades will do, whatever slots it takes
 	sets       []found // the best so far: fewest upgrades, then fewest slots
 	steps      int
 	costly     bool // some set was left out because too few slots are free
@@ -41,7 +42,7 @@ func (d *Draft) Sets(deployment, pkg, release, max int) [][]Upgrade {
 	}
 	allowed := make([]uint64, d.m.words(pkg))
 	put(allowed, release)
-	sets, _, _ := d.find(deployment, pkg, allowed, max)
+	sets, _, _ := d.find(deployment, pkg, allowed, max, false)
 	return sets
 }
 
@@ -66,7 +67,7 @@ func (d *Draft) closingSets(deployment, pkg, advisory int) (sets [][]Upgrade, co
 	}
 	allowed := slices.Clone(d.m.closing(pkg, advisory))
 	trim(allowed, running.Release+1, len(d.m.in.Packages[pkg].Releases))
-	return d.find(deployment, pkg, allowed, 1)
+	return d.find(deployment, pkg, allowed, 1, true)
 }
 
 // shared finds one set with the fewest upgrades that moves the package to an allowed release.
@@ -92,7 +93,7 @@ func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, co
 		}
 		set = nil
 	}
-	sets, costly, cut := d.find(deployment, pkg, allowed, 1)
+	sets, costly, cut := d.find(deployment, pkg, allowed, 1, true)
 	if len(sets) > 0 {
 		set = sets[0]
 	}
@@ -106,9 +107,9 @@ func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, co
 }
 
 // find returns the best sets that move the package to one of the allowed releases, all newer
-// than what runs. costly tells that a set was left out for lack of slots, cut that the bound
+// than what runs: fewest upgrades first and, unless bySize, then fewest slots. costly tells that a set was left out for lack of slots, cut that the bound
 // was reached.
-func (d *Draft) find(deployment, pkg int, allowed []uint64, want int) (sets [][]Upgrade, costly, cut bool) {
+func (d *Draft) find(deployment, pkg int, allowed []uint64, want int, bySize bool) (sets [][]Upgrade, costly, cut bool) {
 	i := int(d.m.pos[deployment*len(d.m.in.Packages)+pkg]) - 1
 	c := d.choicesOf(deployment)
 	if c.at[i] < 0 { // nothing is tied to the package: it moves alone or not at all
@@ -132,7 +133,7 @@ func (d *Draft) find(deployment, pkg int, allowed []uint64, want int) (sets [][]
 	if count(mine) == 0 {
 		return nil, false, false
 	}
-	s := search{d: d, c: c, deployment: deployment, want: want, steps: min(searchSteps, d.steps)}
+	s := search{d: d, c: c, deployment: deployment, want: want, bySize: bySize, steps: min(searchSteps, d.steps)}
 	start := s.steps
 	if d.propagate(c, dom, []int{target}, &s.steps) {
 		s.visit(dom)
@@ -148,7 +149,7 @@ func (d *Draft) find(deployment, pkg int, allowed []uint64, want int) (sets [][]
 // visit looks at what is left of the choices. A package that can no longer stay as it is has to
 // move; when each of those has one release left, they are a set: everything else stays, which
 // the narrowing has shown to agree with them. Otherwise one of them is tried release by
-// release, oldest first.
+// release: first those that are on the plan already and cost nothing, then oldest first.
 func (s *search) visit(dom []uint64) {
 	size, cost, branch, fewest := 0, 0, -1, math.MaxInt
 	for i := range s.c.vars {
@@ -177,17 +178,26 @@ func (s *search) visit(dom []uint64) {
 		s.keep(dom, size, cost)
 		return
 	}
-	each(s.c.of(dom, branch), func(r int) bool {
-		child := slices.Clone(dom)
-		mine := s.c.of(child, branch)
-		clear(mine)
-		put(mine, r)
-		if s.d.propagate(s.c, child, []int{branch}, &s.steps) {
-			s.visit(child)
+	taken := s.d.taken[s.c.vars[branch].pkg]
+	for _, free := range [2]bool{true, false} {
+		each(s.c.of(dom, branch), func(r int) bool {
+			if free != (taken != nil && has(taken, r)) {
+				return true
+			}
+			child := slices.Clone(dom)
+			mine := s.c.of(child, branch)
+			clear(mine)
+			put(mine, r)
+			if s.d.propagate(s.c, child, []int{branch}, &s.steps) {
+				s.visit(child)
+			}
+			// The sets below this one have at least its packages: stop when none can be better.
+			return s.steps > 0 && s.better(size, cost)
+		})
+		if s.steps <= 0 || !s.better(size, cost) {
+			return
 		}
-		// The sets below this one have at least its packages: stop when none can be better.
-		return s.steps > 0 && s.better(size, cost)
-	})
+	}
 }
 
 // better tells whether a set of that size and cost would be among the wanted ones.
@@ -196,7 +206,7 @@ func (s *search) better(size, cost int) bool {
 		return true
 	}
 	worst := s.sets[len(s.sets)-1]
-	return size < len(worst.set) || size == len(worst.set) && cost < worst.cost
+	return size < len(worst.set) || !s.bySize && size == len(worst.set) && cost < worst.cost
 }
 
 func (s *search) keep(dom []uint64, size, cost int) {

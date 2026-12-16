@@ -114,6 +114,7 @@ func (p *pkg) plannerView() *planner.Package {
 	for i, r := range p.releases {
 		view.Releases[i].Day = r.day
 	}
+	inside := p.releasesInside()
 	for i, a := range p.advisories {
 		exploited := int64(-1)
 		if a.exploitedDay != nil {
@@ -121,28 +122,35 @@ func (p *pkg) plannerView() *planner.Package {
 		}
 		view.Advisories[i] = planner.Advisory{
 			ID: a.id, Severity: a.severity, Likelihood: a.likelihood,
-			Published: a.published, Exploited: exploited, Inside: p.releasesInside(a),
+			Published: a.published, Exploited: exploited, Inside: inside[i],
 		}
 	}
 	p.forPlanner = view
 	return view
 }
 
-// releasesInside tells for every release whether the advisory covers it. Releases are in
-// order, so each range is one stretch of them.
-func (p *pkg) releasesInside(a *advisory) []bool {
-	inside := make([]bool, len(p.releases))
-	for _, r := range a.ranges {
-		from, to := 0, len(p.releases)
-		if r.Introduced != nil {
-			from, _ = p.findRelease(*r.Introduced)
-		}
-		if r.Fixed != nil {
-			to, _ = p.findRelease(*r.Fixed)
-		}
-		for i := from; i < to; i++ {
-			inside[i] = true
+// releasesInside tells for every advisory and release whether the one covers the other. Releases
+// are in order, so each range is one stretch of them.
+func (p *pkg) releasesInside() [][]bool {
+	width := len(p.releases)
+	cells := make([]bool, width*(len(p.advisories)+1))
+	yes := cells[width*len(p.advisories):] // copying a stretch of these is faster than a loop
+	for i := range yes {
+		yes[i] = true
+	}
+	rows := make([][]bool, len(p.advisories))
+	for i, a := range p.advisories {
+		rows[i] = cells[i*width : (i+1)*width : (i+1)*width]
+		for _, r := range a.ranges {
+			from, to := 0, width
+			if r.Introduced != nil {
+				from, _ = p.findRelease(*r.Introduced)
+			}
+			if r.Fixed != nil {
+				to, _ = p.findRelease(*r.Fixed)
+			}
+			copy(rows[i][from:to], yes)
 		}
 	}
-	return inside
+	return rows
 }

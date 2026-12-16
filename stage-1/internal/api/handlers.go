@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"exposure/internal/core"
 	"exposure/internal/wire"
 )
 
@@ -98,8 +99,11 @@ func (s *Server) importState(w http.ResponseWriter, r *http.Request) wire.Respon
 	if err != nil {
 		return invalid(err)
 	}
-	if err := s.core.Import(body); err != nil {
+	switch err := s.core.Import(body); {
+	case errors.Is(err, core.ErrDocument):
 		return invalid(err)
+	case err != nil:
+		return failed("the import", err) // storage, not the caller's fault
 	}
 	return wire.Response{Status: http.StatusNoContent}
 }

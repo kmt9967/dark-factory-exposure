@@ -3,12 +3,14 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	domain "exposure/internal/core"
 	"exposure/internal/wire"
 )
 
@@ -185,8 +187,10 @@ func TestStateTransfer(t *testing.T) {
 	if w := send(core, "POST", "/_test/import", `{"d":1}`); w.Code != 204 || core.doc != `{"d":1}` {
 		t.Errorf("import: %d %q", w.Code, core.doc)
 	}
-	core.err = errors.New("not ours")
+	core.err = fmt.Errorf("%w: cut short", domain.ErrDocument)
 	refused(t, send(core, "POST", "/_test/import", `{}`), 422, "validation_failed")
+	core.err = errors.New("disk full")
+	refused(t, send(core, "POST", "/_test/import", `{}`), 500, "internal_error")
 	refused(t, send(core, "GET", "/_test/export", ""), 500, "internal_error")
 	refused(t, send(core, "POST", "/_test/reset", fleet), 500, "internal_error")
 }

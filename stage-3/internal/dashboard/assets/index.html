@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Exposure · operations dashboard</title>
+  <link rel="icon" href="/dashboard/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/dashboard/dashboard.css">
+  <script src="/dashboard/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <p class="brand"><img src="/dashboard/icon.svg" alt="" width="28" height="28"> <span>Exposure</span></p>
+
+      <!-- The input has no name, so the token is never part of a form submission. -->
+      <form id="access" class="access" novalidate>
+        <label for="token">Ops token</label>
+        <div class="token-field">
+          <input id="token" data-testid="dashboard-token" class="masked" type="text" autocomplete="off"
+                 autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true">
+          <button id="reveal" type="button" class="quiet" aria-pressed="false" aria-controls="token">Show<span class="visually-hidden"> token</span></button>
+        </div>
+        <button type="submit" data-testid="dashboard-open" class="primary">Open</button>
+        <button type="button" data-testid="dashboard-refresh" id="refresh" disabled>Refresh</button>
+      </form>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <h1 class="visually-hidden">Operations dashboard</h1>
+    <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+
+    <div id="denied" data-testid="dashboard-error" class="banner denied" role="alert" hidden>
+      <span class="banner-mark" aria-hidden="true">✕</span>
+      <p><strong>Fleet not shown.</strong> <span id="denied-text"></span></p>
+    </div>
+
+    <div id="unreachable" data-testid="dashboard-unreachable" class="banner unreachable" role="alert" hidden>
+      <span class="banner-mark" aria-hidden="true">!</span>
+      <p><strong id="unreachable-title"></strong> <span id="unreachable-text"></span></p>
+      <button type="button" id="retry">Try again</button>
+    </div>
+
+    <section id="welcome" class="welcome">
+      <h2>What is the fleet exposed to?</h2>
+      <p>Enter the ops token and select <em>Open</em> to see the open exposures, what is overdue and
+         what is being exploited.</p>
+      <p class="muted">The token is kept in this page only. Reloading the page forgets it.</p>
+    </section>
+
+    <p id="loading" class="loading" hidden><span class="spinner" aria-hidden="true"></span> Reading the fleet…</p>
+
+    <div id="fleet" hidden>
+      <p class="as-of">
+        <span>As of day <strong data-testid="summary-day" id="day"></strong></span>
+        <span class="muted" id="read-at"></span>
+        <span class="tag" id="stale-tag" hidden>Out of date</span>
+      </p>
+
+      <dl class="tiles">
+        <div class="tile" id="tile-exploited">
+          <dt><span class="mark mark-exploited" aria-hidden="true">▲</span> Exploited, open</dt>
+          <dd data-testid="summary-exploited-open" id="exploited"></dd>
+          <dd class="hint">Attacked in the wild</dd>
+        </div>
+        <div class="tile" id="tile-overdue">
+          <dt><span class="mark mark-overdue" aria-hidden="true">◆</span> Overdue</dt>
+          <dd data-testid="summary-overdue" id="overdue"></dd>
+          <dd class="hint">Past their fix-by day</dd>
+        </div>
+        <div class="tile">
+          <dt>Open exposures</dt>
+          <dd data-testid="summary-open-exposures" id="open"></dd>
+          <dd class="hint">One per deployment and advisory</dd>
+        </div>
+        <div class="tile">
+          <dt>Risk today</dt>
+          <dd data-testid="summary-risk" id="risk"></dd>
+          <dd class="hint">Criticality × severity, ×10 exploited, ×5 overdue</dd>
+        </div>
+      </dl>
+
+      <section class="panel" aria-labelledby="list-title">
+        <div class="panel-head">
+          <h2 id="list-title">Open exposures</h2>
+          <div class="filter">
+            <label for="ecosystem">Ecosystem</label>
+            <select id="ecosystem" data-testid="exposures-ecosystem" autocomplete="off">
+              <option value="">Every ecosystem</option>
+              <option value="plain">plain</option>
+              <option value="wren">wren</option>
+              <option value="heron">heron</option>
+              <option value="crane">crane</option>
+            </select>
+          </div>
+        </div>
+        <p id="count" class="count"></p>
+
+        <div class="list" role="table" aria-labelledby="list-title" id="list">
+          <div role="rowgroup" class="list-head" id="list-head">
+            <div role="row" class="row">
+              <span role="columnheader">Deployment</span>
+              <span role="columnheader">Advisory</span>
+              <span role="columnheader">Package</span>
+              <span role="columnheader">Runs version</span>
+              <span role="columnheader">Fix by day</span>
+              <span role="columnheader">State</span>
+            </div>
+          </div>
+          <div role="rowgroup" data-testid="exposures" id="rows" class="rows"></div>
+        </div>
+        <p id="empty" class="empty" hidden></p>
+      </section>
+    </div>
+
+    <noscript><p class="banner unreachable">The dashboard needs JavaScript.</p></noscript>
+  </main>
+</body>
+</html>

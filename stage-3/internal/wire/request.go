@@ -1,0 +1,149 @@
+// Package wire is the form of everything that crosses the HTTP boundary: the requests,
+// decoded strictly, and the answers. It holds no state and decides no domain rule.
+package wire
+
+import "exposure/internal/version"
+
+// Op names one of the POSTs that change state.
+type Op int
+
+const (
+	OpRelease Op = iota + 1
+	OpAdvisory
+	OpExploited
+	OpScan
+	OpChange
+	OpToken
+	OpPlan
+	OpYank
+	OpFreeze
+)
+
+// Request is one of those POSTs as the surface received it. Token, caller, path id and
+// repeated key are judged by the core, in the order the specification gives, so a request
+// with a bad body or key still reaches it and only carries the reason in Problem.
+type Request struct {
+	Token       string   // "" when missing or not a Bearer token
+	Op          Op       //
+	PathID      string   // deployment or advisory id in the path, "" when none
+	Key         string   // "" when missing or invalid; then Problem is set
+	Fingerprint [32]byte // SHA-256 of path + canonical JSON body (raw bytes if not JSON)
+	Body        any      // the value type below that fits Op; nil when Problem is set
+	Problem     string   // why body or key fails validation; "" when they are valid
+}
+
+// Response is a finished answer. Body is nil for a 204.
+type Response struct {
+	Status int
+	Body   []byte
+}
+
+// Release is the body of POST /releases.
+type Release struct {
+	Ecosystem version.Ecosystem `json:"ecosystem"` // Plain when the body names none
+	Package   string            `json:"package"`
+	Version   version.V         `json:"version"`
+	Day       int64             `json:"day"`
+}
+
+// Advisory is the body of POST /advisories.
+type Advisory struct {
+	ID         string            `json:"advisory_id"`
+	Ecosystem  version.Ecosystem `json:"ecosystem"`
+	Package    string            `json:"package"`
+	Ranges     []version.Range   `json:"ranges"` // bounds in Ecosystem's versions
+	Severity   int               `json:"severity"`
+	Likelihood int               `json:"likelihood"`
+	Day        int64             `json:"day"`
+}
+
+// Exploited is the body of POST /advisories/{id}/exploited.
+type Exploited struct {
+	Day int64 `json:"day"`
+}
+
+// PackageVersion is one entry of a scan.
+type PackageVersion struct {
+	Ecosystem version.Ecosystem `json:"ecosystem"`
+	Package   string            `json:"package"`
+	Version   version.V         `json:"version"`
+}
+
+// Scan is the body of POST /deployments/{id}/scans. No package of one ecosystem is listed twice.
+type Scan struct {
+	Day      int64            `json:"day"`
+	Packages []PackageVersion `json:"packages"`
+}
+
+// Change is the body of POST /deployments/{id}/changes. A nil field is absent; at least one
+// of the two is present.
+type Change struct {
+	Day         int64 `json:"day"`
+	Criticality *int  `json:"criticality,omitempty"`
+	Windows     []int `json:"windows,omitempty"`
+}
+
+// Token is the body of POST /tokens. Exactly one of Role ("feed" or "scanner") and TeamID
+// is set.
+type Token struct {
+	Day    int64  `json:"day"`
+	Role   string `json:"role,omitempty"`
+	TeamID string `json:"team_id,omitempty"`
+	Token  string `json:"token"`
+}
+
+// Plan is the body of POST /plans.
+type Plan struct {
+	Day   int64 `json:"day"`
+	Slots int   `json:"slots"`
+}
+
+// Yank is the body of POST /yanks. Version may be written another way than it was released.
+type Yank struct {
+	Ecosystem version.Ecosystem `json:"ecosystem"`
+	Package   string            `json:"package"`
+	Version   version.V         `json:"version"`
+	Day       int64             `json:"day"`
+}
+
+// Freeze is the body of POST /freezes: Day <= From <= Until.
+type Freeze struct {
+	DeploymentID string `json:"deployment_id"`
+	From         int64  `json:"from"`
+	Until        int64  `json:"until"`
+	Day          int64  `json:"day"`
+}
+
+// Team is a team of the reset body.
+type Team struct {
+	ID    string `json:"team_id"`
+	Token string `json:"token"`
+}
+
+// Deployment is a deployment of the reset body.
+type Deployment struct {
+	ID          string `json:"deployment_id"`
+	TeamID      string `json:"team_id"`
+	Criticality int    `json:"criticality"`
+	Windows     []int  `json:"windows"`
+}
+
+// Fleet is the body of POST /_test/reset.
+type Fleet struct {
+	Teams        []Team       `json:"teams"`
+	Deployments  []Deployment `json:"deployments"`
+	FeedToken    string       `json:"feed_token"`
+	ScannerToken string       `json:"scanner_token"`
+	OpsToken     string       `json:"ops_token"`
+}
+
+// ExposureQuery is the query of GET /exposures. Problem says why limit, after or ecosystem
+// is invalid; it is reported only once the deployment id has been judged.
+type ExposureQuery struct {
+	DeploymentID    string            // "" for every deployment the caller may see
+	Ecosystem       version.Ecosystem // "" for every ecosystem
+	Limit           int               // 1 to 500
+	AfterDeployment string            // "" when there is no after
+	AfterAdvisory   string
+	Problem         string
+}

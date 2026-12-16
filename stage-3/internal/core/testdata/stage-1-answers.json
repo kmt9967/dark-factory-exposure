@@ -1,0 +1,365 @@
+{
+ "calls": [
+  {
+   "token": "feed-token",
+   "path": "/releases",
+   "key": "k1",
+   "body": {
+    "package": "libz",
+    "version": "1.2.0",
+    "day": 0
+   },
+   "status": 201,
+   "answer": "{\"release\":{\"package\":\"libz\",\"version\":\"1.2.0\",\"day\":0}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/releases",
+   "key": "k2",
+   "body": {
+    "package": "libz",
+    "version": "1.0.0",
+    "day": 0
+   },
+   "status": 201,
+   "answer": "{\"release\":{\"package\":\"libz\",\"version\":\"1.0.0\",\"day\":0}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/releases",
+   "key": "k3",
+   "body": {
+    "package": "libz",
+    "version": "1.1.0",
+    "day": 0
+   },
+   "status": 201,
+   "answer": "{\"release\":{\"package\":\"libz\",\"version\":\"1.1.0\",\"day\":0}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/releases",
+   "key": "k4",
+   "body": {
+    "package": "apt-x",
+    "version": "0.9.0",
+    "day": 0
+   },
+   "status": 201,
+   "answer": "{\"release\":{\"package\":\"apt-x\",\"version\":\"0.9.0\",\"day\":0}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/releases",
+   "key": "k5",
+   "body": {
+    "package": "apt-x",
+    "version": "0.10.0",
+    "day": 0
+   },
+   "status": 201,
+   "answer": "{\"release\":{\"package\":\"apt-x\",\"version\":\"0.10.0\",\"day\":0}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/releases",
+   "key": "k6",
+   "body": {
+    "package": "zed",
+    "version": "3.0.0",
+    "day": 0
+   },
+   "status": 201,
+   "answer": "{\"release\":{\"package\":\"zed\",\"version\":\"3.0.0\",\"day\":0}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/releases",
+   "key": "k7",
+   "body": {
+    "package": "libz",
+    "version": "1.0.0",
+    "day": 0
+   },
+   "status": 409,
+   "answer": "{\"error\":{\"code\":\"already_released\",\"message\":\"libz 1.0.0 is already released\"}}"
+  },
+  {
+   "token": "scanner-token",
+   "path": "/deployments/d1/scans",
+   "key": "k8",
+   "body": {
+    "day": 1,
+    "packages": [
+     {
+      "package": "libz",
+      "version": "1.0.0"
+     },
+     {
+      "package": "apt-x",
+      "version": "0.9.0"
+     }
+    ]
+   },
+   "status": 200,
+   "answer": "{\"deployment\":{\"deployment_id\":\"d1\",\"team_id\":\"t1\",\"criticality\":3,\"windows\":[0],\"packages\":[{\"package\":\"apt-x\",\"version\":\"0.9.0\"},{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":1}}"
+  },
+  {
+   "token": "scanner-token",
+   "path": "/deployments/d2/scans",
+   "key": "k9",
+   "body": {
+    "day": 1,
+    "packages": [
+     {
+      "package": "zed",
+      "version": "3.0.0"
+     },
+     {
+      "package": "libz",
+      "version": "1.1.0"
+     }
+    ]
+   },
+   "status": 200,
+   "answer": "{\"deployment\":{\"deployment_id\":\"d2\",\"team_id\":\"t2\",\"criticality\":5,\"windows\":[3,0],\"packages\":[{\"package\":\"libz\",\"version\":\"1.1.0\"},{\"package\":\"zed\",\"version\":\"3.0.0\"}],\"last_scan_day\":1}}"
+  },
+  {
+   "token": "scanner-token",
+   "path": "/deployments/d3/scans",
+   "key": "k10",
+   "body": {
+    "day": 1,
+    "packages": [
+     {
+      "package": "libz",
+      "version": "1.0.0"
+     }
+    ]
+   },
+   "status": 200,
+   "answer": "{\"deployment\":{\"deployment_id\":\"d3\",\"team_id\":\"t1\",\"criticality\":1,\"windows\":[0,1,2,3,4,5,6],\"packages\":[{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":1}}"
+  },
+  {
+   "token": "scanner-token",
+   "path": "/deployments/d3/scans",
+   "key": "k11",
+   "body": {
+    "day": 1,
+    "packages": [
+     {
+      "package": "libz",
+      "version": "9.9.9"
+     }
+    ]
+   },
+   "status": 409,
+   "answer": "{\"error\":{\"code\":\"unknown_release\",\"message\":\"libz 9.9.9 has not been released\"}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/advisories",
+   "key": "k12",
+   "body": {
+    "advisory_id": "A1",
+    "package": "libz",
+    "ranges": [
+     {
+      "introduced": "1.0.0",
+      "fixed": "1.2.0"
+     }
+    ],
+    "severity": 50,
+    "likelihood": 120,
+    "day": 2
+   },
+   "status": 201,
+   "answer": "{\"advisory\":{\"advisory_id\":\"A1\",\"package\":\"libz\",\"ranges\":[{\"introduced\":\"1.0.0\",\"fixed\":\"1.2.0\"}],\"severity\":50,\"likelihood\":120,\"published_day\":2,\"exploited_day\":null}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/advisories",
+   "key": "k13",
+   "body": {
+    "advisory_id": "A2",
+    "package": "apt-x",
+    "ranges": [
+     {
+      "introduced": null,
+      "fixed": "0.10.0"
+     }
+    ],
+    "severity": 95,
+    "likelihood": 120,
+    "day": 3
+   },
+   "status": 201,
+   "answer": "{\"advisory\":{\"advisory_id\":\"A2\",\"package\":\"apt-x\",\"ranges\":[{\"introduced\":null,\"fixed\":\"0.10.0\"}],\"severity\":95,\"likelihood\":120,\"published_day\":3,\"exploited_day\":null}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/advisories",
+   "key": "k14",
+   "body": {
+    "advisory_id": "A3",
+    "package": "zed",
+    "ranges": [
+     {
+      "introduced": null,
+      "fixed": null
+     }
+    ],
+    "severity": 30,
+    "likelihood": 120,
+    "day": 3
+   },
+   "status": 201,
+   "answer": "{\"advisory\":{\"advisory_id\":\"A3\",\"package\":\"zed\",\"ranges\":[{\"introduced\":null,\"fixed\":null}],\"severity\":30,\"likelihood\":120,\"published_day\":3,\"exploited_day\":null}}"
+  },
+  {
+   "token": "feed-token",
+   "path": "/advisories/A1/exploited",
+   "key": "k15",
+   "body": {
+    "day": 4
+   },
+   "status": 200,
+   "answer": "{\"advisory\":{\"advisory_id\":\"A1\",\"package\":\"libz\",\"ranges\":[{\"introduced\":\"1.0.0\",\"fixed\":\"1.2.0\"}],\"severity\":50,\"likelihood\":120,\"published_day\":2,\"exploited_day\":4}}"
+  },
+  {
+   "token": "ops-token",
+   "path": "/plans",
+   "key": "k16",
+   "body": {
+    "day": 4,
+    "slots": 2
+   },
+   "status": 201,
+   "answer": "{\"plan\":{\"day\":4,\"slots\":2,\"upgrades\":[{\"deployment_id\":\"d3\",\"package\":\"libz\",\"version\":\"1.2.0\"}]}}"
+  },
+  {
+   "token": "ops-token",
+   "path": "/plans",
+   "key": "k17",
+   "body": {
+    "day": 4,
+    "slots": 3
+   },
+   "status": 409,
+   "answer": "{\"error\":{\"code\":\"already_planned\",\"message\":\"day 4 already has a plan\"}}"
+  },
+  {
+   "token": "ops-token",
+   "path": "/deployments/d1/changes",
+   "key": "k18",
+   "body": {
+    "day": 5,
+    "criticality": 4,
+    "windows": [
+     0,
+     5
+    ]
+   },
+   "status": 200,
+   "answer": "{\"deployment\":{\"deployment_id\":\"d1\",\"team_id\":\"t1\",\"criticality\":4,\"windows\":[0,5],\"packages\":[{\"package\":\"apt-x\",\"version\":\"0.9.0\"},{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":1}}"
+  },
+  {
+   "token": "ops-token",
+   "path": "/tokens",
+   "key": "k19",
+   "body": {
+    "role": "feed",
+    "token": "feed-2",
+    "day": 5
+   },
+   "status": 200,
+   "answer": "{\"token\":{\"role\":\"feed\",\"day\":5}}"
+  },
+  {
+   "token": "ops-token",
+   "path": "/tokens",
+   "key": "k20",
+   "body": {
+    "team_id": "t1",
+    "token": "team-1b",
+    "day": 5
+   },
+   "status": 200,
+   "answer": "{\"token\":{\"team_id\":\"t1\",\"day\":5}}"
+  },
+  {
+   "token": "ops-token",
+   "path": "/tokens",
+   "key": "k21",
+   "body": {
+    "team_id": "t9",
+    "token": "x",
+    "day": 5
+   },
+   "status": 404,
+   "answer": "{\"error\":{\"code\":\"not_found\",\"message\":\"there is no team \\\"t9\\\"\"}}"
+  },
+  {
+   "token": "scanner-token",
+   "path": "/deployments/d3/scans",
+   "key": "k22",
+   "body": {
+    "day": 6,
+    "packages": [
+     {
+      "package": "libz",
+      "version": "1.2.0"
+     }
+    ]
+   },
+   "status": 200,
+   "answer": "{\"deployment\":{\"deployment_id\":\"d3\",\"team_id\":\"t1\",\"criticality\":1,\"windows\":[0,1,2,3,4,5,6],\"packages\":[{\"package\":\"libz\",\"version\":\"1.2.0\"}],\"last_scan_day\":6}}"
+  },
+  {
+   "token": "scanner-token",
+   "path": "/deployments/d3/scans",
+   "key": "k23",
+   "body": {
+    "day": 8,
+    "packages": [
+     {
+      "package": "libz",
+      "version": "1.0.0"
+     }
+    ]
+   },
+   "status": 200,
+   "answer": "{\"deployment\":{\"deployment_id\":\"d3\",\"team_id\":\"t1\",\"criticality\":1,\"windows\":[0,1,2,3,4,5,6],\"packages\":[{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":8}}"
+  },
+  {
+   "token": "ops-token",
+   "path": "/plans",
+   "key": "k24",
+   "body": {
+    "day": 11,
+    "slots": 5
+   },
+   "status": 201,
+   "answer": "{\"plan\":{\"day\":11,\"slots\":5,\"upgrades\":[{\"deployment_id\":\"d3\",\"package\":\"libz\",\"version\":\"1.2.0\"}]}}"
+  },
+  {
+   "token": "ops-token",
+   "path": "/plans",
+   "key": "k25",
+   "body": {
+    "day": 10,
+    "slots": 5
+   },
+   "status": 409,
+   "answer": "{\"error\":{\"code\":\"stale_time\",\"message\":\"day 10 is before day 11, which was already accepted\"}}"
+  }
+ ],
+ "reads": {
+  "/summary": "{\"day\":11,\"open_exposures\":5,\"overdue\":1,\"exploited_open\":3,\"risk\":7050}",
+  "/exposures": "{\"exposures\":[{\"deployment_id\":\"d1\",\"advisory_id\":\"A1\",\"package\":\"libz\",\"version\":\"1.0.0\",\"opened_day\":2,\"fix_by\":92,\"exploited\":true,\"overdue\":false},{\"deployment_id\":\"d1\",\"advisory_id\":\"A2\",\"package\":\"apt-x\",\"version\":\"0.9.0\",\"opened_day\":3,\"fix_by\":10,\"exploited\":false,\"overdue\":true},{\"deployment_id\":\"d2\",\"advisory_id\":\"A1\",\"package\":\"libz\",\"version\":\"1.1.0\",\"opened_day\":2,\"fix_by\":92,\"exploited\":true,\"overdue\":false},{\"deployment_id\":\"d2\",\"advisory_id\":\"A3\",\"package\":\"zed\",\"version\":\"3.0.0\",\"opened_day\":3,\"fix_by\":183,\"exploited\":false,\"overdue\":false},{\"deployment_id\":\"d3\",\"advisory_id\":\"A1\",\"package\":\"libz\",\"version\":\"1.0.0\",\"opened_day\":8,\"fix_by\":98,\"exploited\":true,\"overdue\":false}],\"has_more\":false}",
+  "/advisories/A1": "{\"advisory\":{\"advisory_id\":\"A1\",\"package\":\"libz\",\"ranges\":[{\"introduced\":\"1.0.0\",\"fixed\":\"1.2.0\"}],\"severity\":50,\"likelihood\":120,\"published_day\":2,\"exploited_day\":4}}",
+  "/deployments/d1": "{\"deployment\":{\"deployment_id\":\"d1\",\"team_id\":\"t1\",\"criticality\":4,\"windows\":[0,5],\"packages\":[{\"package\":\"apt-x\",\"version\":\"0.9.0\"},{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":1}}",
+  "/deployments/d2": "{\"deployment\":{\"deployment_id\":\"d2\",\"team_id\":\"t2\",\"criticality\":5,\"windows\":[3,0],\"packages\":[{\"package\":\"libz\",\"version\":\"1.1.0\"},{\"package\":\"zed\",\"version\":\"3.0.0\"}],\"last_scan_day\":1}}",
+  "/deployments/d3": "{\"deployment\":{\"deployment_id\":\"d3\",\"team_id\":\"t1\",\"criticality\":1,\"windows\":[0,1,2,3,4,5,6],\"packages\":[{\"package\":\"libz\",\"version\":\"1.0.0\"}],\"last_scan_day\":8}}"
+ }
+}

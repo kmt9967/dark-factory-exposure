@@ -43,15 +43,26 @@ func compress(content []byte) Block {
 	return newBlock(bytes.Clone(out.Bytes()))
 }
 
-// Records passes every record of the block to each, in order. A record is only valid during the
-// call.
+// Records passes every record of the block to each, in order.
 func (b Block) Records(each func(record []byte) error) error {
+	content, err := b.content()
+	if err != nil {
+		return err
+	}
+	return eachRecord(content, each)
+}
+
+// content unpacks the block.
+func (b Block) content() ([]byte, error) {
 	var all bytes.Buffer
 	all.Grow(blockSize + blockSize/4) // enough for most blocks
 	if _, err := all.ReadFrom(flate.NewReader(bytes.NewReader(b.data))); err != nil {
-		return errBlock
+		return nil, errBlock
 	}
-	content := all.Bytes()
+	return all.Bytes(), nil
+}
+
+func eachRecord(content []byte, each func(record []byte) error) error {
 	for len(content) > 0 {
 		if len(content) < 4 {
 			return errBlock
@@ -61,7 +72,7 @@ func (b Block) Records(each func(record []byte) error) error {
 		if uint64(len(content)) < length {
 			return errBlock
 		}
-		if err := each(content[:length]); err != nil {
+		if err := each(content[:length:length]); err != nil {
 			return err
 		}
 		content = content[length:]

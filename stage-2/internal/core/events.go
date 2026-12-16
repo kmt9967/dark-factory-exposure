@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"exposure/internal/version"
 )
@@ -128,12 +130,34 @@ type exploitedEvent struct {
 // after the reset, 1 for the second. Scans are nearly all of a journal, and with names they made
 // a start and an import several times slower.
 type scanEvent struct {
-	Deployment string `json:"deployment"`
-	Day        int64  `json:"day"`
-	Releases   []int  `json:"releases"` // in package order
-	// Written is the text the scan gave for each version, "" where that is the release's own.
-	// It is absent when they all are.
-	Written []string `json:"written,omitempty"`
+	Deployment string  `json:"deployment"`
+	Day        int64   `json:"day"`
+	Releases   numbers `json:"releases"` // in package order
+
+	// Written is the text the scan gave for each version, joined by spaces; nothing between two
+	// spaces is the release's own text. It is empty when they all are the releases' own. The
+	// record holds it outside its JSON, see record.Written.
+	Written string `json:"-"`
+}
+
+// numbers is a list of integers that is read without encoding/json, which spends more
+// time on them than a start or an import spends on all the rest.
+type numbers []int
+
+func (n *numbers) UnmarshalJSON(list []byte) error {
+	text := strings.Trim(string(list), "[] \t\r\n")
+	*n = (*n)[:0]
+	if text == "" || text == "null" {
+		return nil
+	}
+	for one := range strings.SplitSeq(text, ",") {
+		number, err := strconv.Atoi(strings.TrimSpace(one))
+		if err != nil {
+			return err
+		}
+		*n = append(*n, number)
+	}
+	return nil
 }
 
 type changeEvent struct {
@@ -148,17 +172,15 @@ type tokenEvent struct {
 	Day int64 `json:"day"`
 }
 
-// planEvent stores the upgrades as decided, so a restart never asks the planner again.
+// planEvent stores the upgrades as decided, so a restart never asks the planner again. Stage 1
+// of the service wrote them out under "upgrades", as objects with deployment, package and
+// version; nothing reads those any more.
 type planEvent struct {
-	Day      int64          `json:"day"`
-	Slots    int            `json:"slots"`
-	Upgrades []upgradeEntry `json:"upgrades"`
-}
-
-type upgradeEntry struct {
-	Deployment string `json:"deployment"`
-	packageRef
-	Version string `json:"version"`
+	Day   int64 `json:"day"`
+	Slots int   `json:"slots"`
+	// Moves holds two numbers for each upgrade: the deployment's place among all deployments in
+	// id order, and the number of the release it moves to.
+	Moves numbers `json:"moves"`
 }
 
 // yankEvent names the release by its number, as a scan does.
@@ -182,27 +204,45 @@ type record struct {
 	Status      int    `json:"status,omitempty"`
 	Event       *event `json:"event,omitempty"` // nil when the request was refused
 
-	// Body is the answer, byte for byte. It follows the JSON line rather than being part of it.
-	Body []byte `json:"-"`
+	// What can be long follows the JSON line rather than being part of it, because JSON is slow
+	// to read: first Written bytes of a scan's version texts, then the answer, byte for byte.
+	Written int    `json:"written,omitempty"`
+	Body    []byte `json:"-"`
 }
 
 func encodeRecord(r *record) ([]byte, error) {
+	written := ""
+	if r.Event != nil && r.Event.Scan != nil {
+		written = r.Event.Scan.Written
+	}
+	r.Written = len(written)
 	head, err := json.Marshal(r)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]byte, 0, len(head)+1+len(r.Body))
+	out := make([]byte, 0, len(head)+1+len(written)+len(r.Body))
 	out = append(out, head...)
 	out = append(out, '\n') // JSON escapes line breaks, so the first one ends the head
+	out = append(out, written...)
 	return append(out, r.Body...), nil
 }
 
 // decodeRecord reads a record. Its Body shares memory with data.
 func decodeRecord(data []byte) (*record, error) {
-	head, body, ok := bytes.Cut(data, []byte("\n"))
+	head, rest, ok := bytes.Cut(data, []byte("\n"))
 	if !ok {
 		return nil, errors.New("a record without an end of its head")
 	}
-	r := &record{Body: body}
-	return r, json.Unmarshal(head, r)
+	r := &record{}
+	if err := json.Unmarshal(head, r); err != nil {
+		return nil, err
+	}
+	if r.Written != 0 {
+		if r.Event == nil || r.Event.Scan == nil || r.Written < 0 || r.Written > len(rest) {
+			return nil, errors.New("a record with version texts that are not there")
+		}
+		r.Event.Scan.Written, rest = string(rest[:r.Written]), rest[r.Written:]
+	}
+	r.Body = rest
+	return r, nil
 }

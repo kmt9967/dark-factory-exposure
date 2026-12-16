@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"exposure/internal/planner"
 	"exposure/internal/wire"
@@ -170,8 +171,9 @@ func (s *state) recordScan(id string, b wire.Scan) (*event, wire.Response, *refu
 	slices.SortFunc(packages, func(a, b wire.PackageVersion) int {
 		return pkgName{a.Ecosystem, a.Package}.compare(pkgName{b.Ecosystem, b.Package})
 	})
-	scan := &scanEvent{Deployment: id, Day: b.Day, Releases: make([]int, len(packages))}
+	scan := &scanEvent{Deployment: id, Day: b.Day, Releases: make(numbers, len(packages))}
 	views := make([]wire.RunningView, len(packages))
+	respelled, texts := false, make([]string, len(packages))
 	for i, entry := range packages {
 		name, written := pkgName{entry.Ecosystem, entry.Package}, entry.Version.String()
 		r := s.release(name, entry.Version)
@@ -180,14 +182,15 @@ func (s *state) recordScan(id string, b wire.Scan) (*event, wire.Response, *refu
 		}
 		scan.Releases[i] = r.number
 		if written != r.version.String() {
-			if scan.Written == nil {
-				scan.Written = make([]string, len(packages))
-			}
-			scan.Written[i] = written
+			respelled, texts[i] = true, written
 		}
 		views[i] = wire.RunningView{
 			Ecosystem: entry.Ecosystem, Package: entry.Package, Version: written,
 		}
+	}
+
+	if respelled {
+		scan.Written = strings.Join(texts, " ")
 	}
 
 	view := s.deployment(id).view()
@@ -243,13 +246,17 @@ func (s *state) makePlan(b wire.Plan, plan propose) (*event, wire.Response, *ref
 	}
 	upgrades := s.upgrades(b.Day, b.Slots, plan)
 	views := make([]wire.UpgradeView, len(upgrades))
+	moves := make(numbers, 0, 2*len(upgrades))
 	for i, u := range upgrades {
+		p := s.packages[u.Package]
+		r := p.releases[u.Release]
 		views[i] = wire.UpgradeView{
-			DeploymentID: u.Deployment, Ecosystem: u.Ecosystem, Package: u.Package,
-			Version: u.Version,
+			DeploymentID: s.deployments[u.Deployment].id, Ecosystem: p.ecosystem,
+			Package: p.name, Version: r.version.String(),
 		}
+		moves = append(moves, u.Deployment, r.number)
 	}
-	return &event{Plan: &planEvent{Day: b.Day, Slots: b.Slots, Upgrades: upgrades}},
+	return &event{Plan: &planEvent{Day: b.Day, Slots: b.Slots, Moves: moves}},
 		wire.JSON(201, wire.PlanBody{Plan: wire.PlanView{
 			Day: b.Day, Slots: b.Slots, Upgrades: views,
 		}}), nil

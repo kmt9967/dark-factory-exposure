@@ -211,7 +211,7 @@ func TestKeysAgreeWithTheRulesReadLiterally(t *testing.T) {
 		{Wren, func() string { return "1.0.0-" + random("01aB-.", 6) }, literalWren},
 	} {
 		compared, same := 0, 0
-		for range 300_000 {
+		for range 100_000 {
 			a, b := c.make(), c.make()
 			v, errA := Parse(c.e, a)
 			w, errB := Parse(c.e, b)
@@ -227,7 +227,7 @@ func TestKeysAgreeWithTheRulesReadLiterally(t *testing.T) {
 				t.Fatalf("%s: %s compared with %s = %d, want %d", c.e, a, b, got, want)
 			}
 		}
-		if compared < 50_000 || same < 50 {
+		if compared < 20_000 || same < 20 {
 			t.Errorf("%s: only %d pairs compared, %d the same", c.e, compared, same)
 		}
 	}

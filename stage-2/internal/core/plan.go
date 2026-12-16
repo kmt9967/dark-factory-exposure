@@ -9,8 +9,9 @@ import (
 	"exposure/internal/version"
 )
 
-// upgrades asks the planner for the day's plan, checks it, and names what it chose.
-func (s *state) upgrades(day int64, slots int, plan propose) []upgradeEntry {
+// upgrades asks the planner for the day's plan and holds its answer to the rules. The indexes
+// are those of plannerInput.
+func (s *state) upgrades(day int64, slots int, plan propose) []planner.Upgrade {
 	in := s.plannerInput(day, slots)
 	proposed, err := ask(plan, in)
 	if err != nil {
@@ -21,15 +22,7 @@ func (s *state) upgrades(day int64, slots int, plan propose) []upgradeEntry {
 		log.Printf("plan for day %d: the planner's answer was repaired: %d faults, first: %s",
 			day, len(faults), faults[0])
 	}
-	named := make([]upgradeEntry, len(lawful))
-	for i, u := range lawful {
-		p := s.packages[u.Package]
-		named[i] = upgradeEntry{
-			Deployment: s.deployments[u.Deployment].id, packageRef: refTo(p.pkgName),
-			Version: p.releases[u.Release].version.String(),
-		}
-	}
-	return named
+	return lawful
 }
 
 // ask turns a panic of the planner into an empty proposal, which settle then completes.

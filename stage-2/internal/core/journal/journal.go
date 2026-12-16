@@ -8,6 +8,7 @@ package journal
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -38,6 +39,10 @@ const (
 	syncEvery = time.Second
 )
 
+// errUnknownFrame is for a whole frame that a later version of the service must have written.
+// Unlike damage at the end of the file, it must not be cut off.
+var errUnknownFrame = errors.New("unknown kind of frame")
+
 var checksums = crc32.MakeTable(crc32.Castagnoli)
 
 // Journal is an open journal. Append, Blocks and Close must not run at the same time.
@@ -54,10 +59,10 @@ type Journal struct {
 	stopped  sync.WaitGroup
 }
 
-// Open opens the journal in dir and passes every record to replay, oldest first. Without a
-// journal in dir it starts an empty one. The record given to replay is only valid during the
-// call. What a crash left half written at the end was never acknowledged and is cut off.
-func Open(dir string, replay func(record []byte) error) (*Journal, error) {
+// Open opens the journal in dir and replays its records, as Replay does. Without a journal in
+// dir it starts an empty one. What a crash left half written at the end was never acknowledged
+// and is cut off.
+func Open[R any](dir string, decode func(record []byte) (R, error), apply func(R) error) (*Journal, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -73,7 +78,7 @@ func Open(dir string, replay func(record []byte) error) (*Journal, error) {
 		return nil, err
 	}
 	j := &Journal{file: file}
-	if err := j.load(replay); err != nil {
+	if err := load(j, decode, apply); err != nil {
 		file.Close()
 		return nil, fmt.Errorf("journal in %s: %w", dir, err)
 	}
@@ -207,36 +212,56 @@ func (j *Journal) startSyncing() {
 }
 
 // load reads the file from the start and leaves j ready to append.
-func (j *Journal) load(replay func([]byte) error) error {
+func load[R any](j *Journal, decode func([]byte) (R, error), apply func(R) error) error {
 	r := bufio.NewReaderSize(j.file, 1<<20)
 	head := make([]byte, len(signature))
 	if _, err := io.ReadFull(r, head); err != nil || string(head) != signature {
 		return errors.New("not a journal of this service")
 	}
 	j.size = int64(len(signature))
+	var damage error // what ended the good part of the file, if not its end
+	blocks, err := replay(func(yield func(part) bool) { damage = j.parts(r, yield) }, decode, apply)
+	if err != nil {
+		return err
+	}
+	j.blocks = blocks
+	if errors.Is(damage, errUnknownFrame) {
+		return damage
+	}
+	if damage != nil {
+		return j.cutTail(damage)
+	}
+	return nil
+}
+
+// parts reads frames until the end of the file or until one is damaged, which it returns.
+func (j *Journal) parts(r io.Reader, yield func(part) bool) (damage error) {
+	var content []byte // records that were appended one by one, and wait to become a block
+	seal := func() {
+		if len(content) > 0 {
+			yield(part{content: content})
+			content = nil
+		}
+	}
 	for {
 		kind, payload, err := j.readFrame(r)
-		if err == io.EOF {
-			return nil
-		}
 		if err != nil {
-			return j.cutTail(err)
+			seal()
+			if err == io.EOF {
+				return nil
+			}
+			return err
 		}
-		switch kind {
-		case frameRecord:
-			if err := replay(payload); err != nil {
-				return err
+		if kind == frameBlock {
+			seal()
+			yield(part{block: newBlock(bytes.Clone(payload))})
+		} else {
+			if content == nil {
+				content = make([]byte, 0, blockSize+blockSize/4)
 			}
-			j.keep(payload)
-		case frameBlock:
-			b := newBlock(append([]byte(nil), payload...))
-			if err := b.Records(replay); err != nil {
-				return err
+			if content = appendRecord(content, payload); len(content) >= blockSize {
+				seal()
 			}
-			j.seal()
-			j.blocks = append(j.blocks, b)
-		default:
-			return fmt.Errorf("unknown kind of frame %q", kind)
 		}
 		j.size += int64(frameHead + len(payload))
 	}
@@ -262,6 +287,9 @@ func (j *Journal) readFrame(r io.Reader) (byte, []byte, error) {
 	}
 	if frameSum(head[:5], payload) != binary.LittleEndian.Uint32(head[5:]) {
 		return 0, nil, errors.New("wrong checksum")
+	}
+	if head[0] != frameRecord && head[0] != frameBlock {
+		return 0, nil, fmt.Errorf("%w %q", errUnknownFrame, head[0])
 	}
 	return head[0], payload, nil
 }

@@ -55,10 +55,8 @@ func (s *Service) Import(doc []byte) error {
 		return fmt.Errorf("%w: %w", ErrDocument, err)
 	}
 	fresh := newState()
-	for _, b := range blocks {
-		if err := b.Records(fresh.applyRecord); err != nil {
-			return fmt.Errorf("%w: %w", ErrDocument, err)
-		}
+	if err := journal.Replay(blocks, decodeRecord, fresh.apply); err != nil {
+		return fmt.Errorf("%w: %w", ErrDocument, err)
 	}
 	return s.replace(fresh, blocks)
 }

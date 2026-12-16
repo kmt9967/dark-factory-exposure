@@ -10,10 +10,12 @@ import (
 	"testing"
 )
 
+func asText(r []byte) (string, error) { return string(r), nil }
+
 func open(t *testing.T, dir string) (*Journal, []string) {
 	t.Helper()
 	var got []string
-	j, err := Open(dir, func(r []byte) error { got = append(got, string(r)); return nil })
+	j, err := Open(dir, asText, func(r string) error { got = append(got, r); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +124,8 @@ func TestAnUnfinishedReplacementIsIgnored(t *testing.T) {
 func TestOpenRefusesWhatItCannotRead(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, fileName), []byte("something else entirely"), 0o644)
-	if _, err := Open(dir, nil); err == nil {
+	nothing := func(string) error { return nil }
+	if _, err := Open(dir, asText, nothing); err == nil {
 		t.Error("opened a file that is not a journal")
 	}
 	j, err := Create(dir, BlocksOf([]byte("a")))
@@ -130,7 +133,48 @@ func TestOpenRefusesWhatItCannotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.Close()
-	if _, err := Open(dir, func([]byte) error { return errors.New("no") }); err == nil {
-		t.Error("ignored a record that could not be replayed")
+	no := errors.New("no")
+	if _, err := Open(dir, asText, func(string) error { return no }); !errors.Is(err, no) {
+		t.Errorf("a record that cannot be applied: %v", err)
+	}
+	if _, err := Open(dir, func([]byte) (string, error) { return "", no }, nothing); !errors.Is(err, no) {
+		t.Errorf("a record that cannot be read: %v", err)
+	}
+
+	path := filepath.Join(dir, fileName)
+	whole, _ := os.ReadFile(path)
+	later := appendFrame(whole, 'z', []byte("from a later version"))
+	os.WriteFile(path, later, 0o644)
+	if _, err := Open(dir, asText, nothing); !errors.Is(err, errUnknownFrame) {
+		t.Errorf("an unknown frame: %v", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, later) {
+		t.Error("the file was changed")
+	}
+}
+
+// Blocks are unpacked several at a time, but their records are applied one by one in order, and
+// none after the first that fails.
+func TestReplayKeepsTheOrder(t *testing.T) {
+	var blocks []Block
+	for i := range 60 {
+		blocks = append(blocks, BlocksOf([]byte(fmt.Sprint(2*i)), []byte(fmt.Sprint(2*i+1)))...)
+	}
+	no := errors.New("no")
+	for _, last := range []int{0, 1, 57, 119, 120} {
+		next := 0
+		err := Replay(blocks, asText, func(r string) error {
+			if r != fmt.Sprint(next) {
+				t.Fatalf("got %s, want %d", r, next)
+			}
+			if next == last {
+				return no
+			}
+			next++
+			return nil
+		})
+		if next != last || (err != nil) != (last < 120) {
+			t.Errorf("ended after %d of %d: %v", next, last, err)
+		}
 	}
 }

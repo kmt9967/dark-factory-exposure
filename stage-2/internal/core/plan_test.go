@@ -209,3 +209,80 @@ func TestPlannerKnowsThePastSlots(t *testing.T) {
 	g.reset(smallFleet)
 	plan(0, 5, [7]int64{}, [7]int{})
 }
+
+// Stage 2, "Plans": upgrades of one package to one version share a slot, except in plain.
+func TestSlotsAreSharedByPackageAndVersion(t *testing.T) {
+	g := newRig(t)
+	// Indexes are in order: crane libz 0, heron libz 1, plain libz 2; d1, d2, d3.
+	for _, ecosystem := range []string{"plain", "heron", "crane"} {
+		g.releaseIn(ecosystem, "libz", 0, "1.0.0", "2.0.0", "2.1.0")
+		g.adviseIn(ecosystem, "A-"+ecosystem, "libz", `{"introduced":null,"fixed":"2.0.0"}`, 50, 0)
+	}
+	for _, d := range []string{"d1", "d2", "d3"} {
+		g.scanAll(d, 0, "crane libz 1.0.0", "heron libz 1.0.0", "plain libz 1.0.0")
+	}
+	const crane, heron, plain = 0, 1, 2
+	u := func(d, p, r int) planner.Upgrade { return planner.Upgrade{Deployment: d, Package: p, Release: r} }
+	everyHeron := []planner.Upgrade{u(0, heron, 1), u(1, heron, 1), u(2, heron, 1)}
+	for name, c := range map[string]struct {
+		slots    int
+		proposed []planner.Upgrade
+		want     int // how many of the proposed stay
+		added    int // how many follow, so that rule 4 holds
+	}{
+		"one version takes one slot":       {1, everyHeron, 3, 0},
+		"a second version takes another":   {1, []planner.Upgrade{u(0, heron, 1), u(1, heron, 2), u(2, heron, 1)}, 2, 0},
+		"another ecosystem takes another":  {1, []planner.Upgrade{u(0, heron, 1), u(0, crane, 1)}, 1, 0},
+		"plain takes one each":             {2, []planner.Upgrade{u(0, plain, 1), u(1, plain, 1), u(2, plain, 1)}, 2, 0},
+		"joining when full is allowed":     {2, append([]planner.Upgrade{u(0, plain, 1)}, everyHeron...), 4, 0},
+		"no slots allow nothing":           {0, everyHeron, 0, 0},
+		"a free slot must be used":         {2, everyHeron, 3, 1},
+		"all that can be closed is closed": {9, everyHeron, 3, 6},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, faults := settle(g.s.state.plannerInput(0, c.slots), c.proposed)
+			if len(got) != c.want+c.added || len(faults) != len(c.proposed)-c.want+c.added {
+				t.Errorf("%v with %d faults", got, len(faults))
+			}
+		})
+	}
+}
+
+// Nothing is repaired into a frozen deployment or a yanked release, nor left there.
+func TestRepairsKnowFreezesAndYanks(t *testing.T) {
+	g := newRig(t)
+	g.releaseIn("heron", "libz", 0, "1", "2", "3")
+	g.adviseIn("heron", "A1", "libz", `{"introduced":null,"fixed":"2"}`, 50, 0)
+	for _, d := range []string{"d1", "d2", "d3"} {
+		g.scanAll(d, 0, "heron libz 1")
+	}
+	g.yank("heron", "libz", "2", 0)
+	g.want(g.post(opsToken, "freezes", "", `{"deployment_id":"d2","from":7,"until":7,"day":0}`), 201, "")
+	u := func(d, r int) planner.Upgrade { return planner.Upgrade{Deployment: d, Release: r} }
+	got, faults := settle(g.s.state.plannerInput(7, 5), []planner.Upgrade{u(0, 1), u(1, 2)})
+	if want := []planner.Upgrade{u(0, 2), u(2, 2)}; !reflect.DeepEqual(got, want) || len(faults) != 4 {
+		t.Errorf("%v, faults %v", got, faults)
+	}
+}
+
+func TestPlannerSeesSharingYanksAndFreezes(t *testing.T) {
+	g := newRig(t)
+	g.releaseIn("wren", "a", 0, "2.0.0", "1.0.0")
+	g.releaseIn("plain", "z", 0, "1.0.0")
+	g.releaseIn("crane", "z", 0, "1.0.0")
+	g.yank("wren", "a", "1.0.0+x", 1)
+	for _, span := range []string{`"from":1,"until":3`, `"from":2,"until":4`, `"from":9,"until":9`} {
+		g.want(g.post(opsToken, "freezes", "", `{"deployment_id":"d1",`+span+`,"day":1}`), 201, "")
+	}
+	in := g.s.state.plannerInput(4, 1)
+	var got []string
+	for _, p := range in.Packages {
+		got = append(got, fmt.Sprintf("%s %v %v", p.Name, p.Shared, p.Releases))
+	}
+	if want := []string{"z true [{0 false}]", "z false [{0 false}]", "a true [{0 true} {0 false}]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("packages %v, want %v", got, want)
+	}
+	if want := []planner.Span{{From: 2, Until: 4}, {From: 9, Until: 9}}; !reflect.DeepEqual(in.Deployments[0].Frozen, want) {
+		t.Errorf("frozen %v, want %v", in.Deployments[0].Frozen, want)
+	}
+}

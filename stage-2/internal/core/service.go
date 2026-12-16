@@ -53,20 +53,11 @@ type Service struct {
 func Open(dir string) (*Service, error) {
 	s := &Service{dir: dir, plan: planner.Plan, state: newState()}
 	var err error
-	s.journal, err = journal.Open(dir, s.state.applyRecord)
+	s.journal, err = journal.Open(dir, decodeRecord, s.state.apply)
 	if err != nil {
 		return nil, err
 	}
 	return s, nil
-}
-
-// applyRecord applies a record as the journal holds it.
-func (s *state) applyRecord(data []byte) error {
-	r, err := decodeRecord(data)
-	if err != nil {
-		return err
-	}
-	return s.apply(r)
 }
 
 // Close releases the journal. No request may be running or follow.

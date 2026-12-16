@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"exposure/internal/version"
 )
@@ -194,8 +195,12 @@ func (s *state) applyScan(e *scanEvent) error {
 	if d == nil {
 		return fmt.Errorf("unknown deployment %q", e.Deployment)
 	}
-	if len(e.Written) != 0 && len(e.Written) != len(e.Releases) {
-		return fmt.Errorf("a scan of %d packages with %d texts", len(e.Releases), len(e.Written))
+	var written []string
+	if e.Written != "" {
+		written = strings.Split(e.Written, " ")
+		if len(written) != len(e.Releases) {
+			return fmt.Errorf("a scan of %d packages with %d texts", len(e.Releases), len(written))
+		}
 	}
 	runs := make([]running, len(e.Releases))
 	for i, number := range e.Releases {
@@ -204,8 +209,8 @@ func (s *state) applyScan(e *scanEvent) error {
 			return err
 		}
 		runs[i] = running{r, r.version.String()}
-		if len(e.Written) > 0 && e.Written[i] != "" {
-			runs[i].version = e.Written[i]
+		if written != nil && written[i] != "" {
+			runs[i].version = written[i]
 		}
 		if i > 0 && runs[i-1].release.pkg.index >= r.pkg.index {
 			return errors.New("the packages of a scan are not in order")

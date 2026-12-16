@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"exposure/internal/planner"
+	"exposure/internal/version"
 	"exposure/internal/wire"
 )
 
@@ -24,7 +25,9 @@ func TestLimits(t *testing.T) {
 		t.Skip("set EXPOSURE_LIMITS=1 to measure")
 	}
 	t.Run("full quarter", func(t *testing.T) { fullQuarter(t) })
-	t.Run("one package for all", func(t *testing.T) { onePackageForAll(t) })
+	for _, e := range []version.Ecosystem{version.Plain, version.Crane} {
+		t.Run("one package for all, "+string(e), func(t *testing.T) { onePackageForAll(t, e) })
+	}
 }
 
 const (
@@ -111,6 +114,33 @@ func fullFleet() string {
 // longName is a package name of the greatest length, different from the first character on.
 func longName(i int) string { return fmt.Sprintf("%03d%s", i, strings.Repeat("-long-name", 6)) }
 
+// longVersion is version n of a package, in the longest text there is and with all that differs
+// at its end, so that comparing two takes longest. A scan writes the same version another way.
+func longVersion(e version.Ecosystem, n int, scanned bool) string {
+	text, other := "", ""
+	switch e {
+	case version.Plain:
+		text = fmt.Sprintf("999999999.%d.%d", 900000000+n/50, 900000000+n%50)
+		other = text
+	case version.Wren:
+		text = fmt.Sprintf("999999999.999999999.999999999-a-long-pre.%d", 900000000+n)
+		other = text + "+" + strings.Repeat("s", 63-len(text))
+		text += "+" + strings.Repeat("r", 63-len(text))
+	case version.Heron:
+		text = fmt.Sprintf("999999999.999999999.999999999.999999999.%d.post7", 900000000+n)
+		other = "0!" + text
+	case version.Crane:
+		text = "9:" + strings.Repeat("1a", 25) + fmt.Sprintf("1.%d", 90000000+n)
+		other = strings.Replace(text, "9:1a", "9:01a", 1)
+	}
+	if scanned {
+		return other
+	}
+	return text
+}
+
+var ecosystems = []version.Ecosystem{version.Plain, version.Wren, version.Heron, version.Crane}
+
 // fullQuarter has every deployment scanned every day with 30 packages, 54,000 scans in all.
 func fullQuarter(t *testing.T) {
 	c := &clock{t: t}
@@ -118,30 +148,32 @@ func fullQuarter(t *testing.T) {
 	g.open()
 	g.reset(fullFleet())
 	perPackage := fullReleases / fullPackages
-	text := func(p, r int) string { return fmt.Sprintf("%d.%d.%d", 100000000+p*7919, r*104729, r*p*31) }
+	ecosystem := func(p int) version.Ecosystem { return ecosystems[p%len(ecosystems)] }
+	text := func(p, r int) string { return longVersion(ecosystem(p), r, false) }
 
 	released := 0
 	for day := range fullDays {
 		for ; released < fullReleases*(day+60)/(fullDays+59); released++ {
 			p, r := released%fullPackages, released/fullPackages
-			c.time("POST /releases", time.Second, func() { g.release(longName(p), day, text(p, r)) })
+			c.time("POST /releases", time.Second, func() { g.releaseIn(string(ecosystem(p)), longName(p), day, text(p, r)) })
 		}
 		newest := released/fullPackages - 1
 		for i := fullAdvisories * day / fullDays; i < fullAdvisories*(day+1)/fullDays; i++ {
 			p := i % fullPackages
 			ranges := fmt.Sprintf(`{"introduced":null,"fixed":%q}`, text(p, min(newest+i%3, perPackage-1)))
 			c.time("POST /advisories", time.Second, func() {
-				g.adviseRange(fmt.Sprintf("ADV-%04d", i), longName(p), ranges, i%101, day)
+				g.adviseIn(string(ecosystem(p)), fmt.Sprintf("ADV-%04d", i), longName(p), ranges, i%101, day)
 			})
 		}
 		for d := range fullDeployments {
 			entries := make([]string, fullRunning)
 			for k := range entries {
 				p := (d + k*3) % fullPackages
-				entries[k] = fmt.Sprintf(`{"package":%q,"version":%q}`, longName(p), text(p, max(0, newest-(d*k+day)%8)))
+				entries[k] = fmt.Sprintf("%s %s %s", ecosystem(p), longName(p),
+					longVersion(ecosystem(p), max(0, newest-(d*k+day)%8), true))
 			}
 			r := request(scannerToken, "scans", fmt.Sprintf("d%03d", d), fmt.Sprintf("%08x-%d-%d", d*day*2654435761, day, d),
-				fmt.Sprintf(`{"day":%d,"packages":[%s]}`, day, strings.Join(entries, ",")))
+				scanBody(day, entries...))
 			c.time("POST scans", time.Second, func() {
 				if a := g.s.Execute(r); a.Status != 200 {
 					t.Fatalf("%s", a.Body)
@@ -208,16 +240,16 @@ func restartRaw(t *testing.T, doc []byte, summary string) {
 }
 
 // onePackageRig builds the state of onePackageForAll.
-func onePackageRig(t testing.TB, c *clock) *rig {
+func onePackageRig(t testing.TB, c *clock, e version.Ecosystem) *rig {
 	g := &rig{t: t, dir: t.TempDir()}
 	g.open()
 	g.reset(fullFleet())
-	text := minorPatch
+	text := func(n int) string { return longVersion(e, n, false) }
 	for i := range fullReleases {
-		c.time("POST /releases", time.Second, func() { g.release("libz", 0, text((i*1009)%fullReleases)) })
+		c.time("POST /releases", time.Second, func() { g.releaseIn(string(e), "libz", 0, text((i*1009)%fullReleases)) })
 	}
 	for d := range fullDeployments {
-		g.scan(fmt.Sprintf("d%03d", d), text(d%20), 0)
+		g.scanAll(fmt.Sprintf("d%03d", d), 0, fmt.Sprintf("%s libz %s", e, text(d%20)))
 	}
 	for i := range fullAdvisories {
 		ranges := []string{fmt.Sprintf(`{"introduced":null,"fixed":%q}`, text(30+i*4))}
@@ -225,17 +257,15 @@ func onePackageRig(t testing.TB, c *clock) *rig {
 			ranges = append(ranges, fmt.Sprintf(`{"introduced":%q,"fixed":%q}`, text(2450+k*60+i%20), text(2480+k*60+i%25)))
 		}
 		c.time("POST /advisories", time.Second, func() {
-			g.adviseRange(fmt.Sprintf("ADV-%04d", i), "libz", strings.Join(ranges, ","), i%101, 0)
+			g.adviseIn(string(e), fmt.Sprintf("ADV-%04d", i), "libz", strings.Join(ranges, ","), i%101, 0)
 		})
 	}
 	return g
 }
 
-func minorPatch(r int) string { return fmt.Sprintf("1.%d.%d", r/50, r%50) }
-
 // BenchmarkPlannerInput builds the planner's input at its largest, 180,000 open exposures.
 func BenchmarkPlannerInput(b *testing.B) {
-	g := onePackageRig(b, &clock{t: b})
+	g := onePackageRig(b, &clock{t: b}, version.Crane)
 	defer g.s.Close()
 	for _, changed := range []bool{false, true} {
 		b.Run(fmt.Sprintf("changed=%v", changed), func(b *testing.B) {
@@ -252,9 +282,9 @@ func BenchmarkPlannerInput(b *testing.B) {
 
 // onePackageForAll is the worst input of a plan: all releases and advisories belong to one
 // package that every deployment runs, with 10 ranges each, so 180,000 exposures are open.
-func onePackageForAll(t *testing.T) {
+func onePackageForAll(t *testing.T, e version.Ecosystem) {
 	c := &clock{t: t}
-	g := onePackageRig(t, c)
+	g := onePackageRig(t, c, e)
 	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken).Body, memory())
 
 	for day := range 20 {
@@ -274,7 +304,7 @@ func onePackageForAll(t *testing.T) {
 		c.planAndSplit(g, day)
 		c.time("GET /summary", time.Second, func() { g.s.Summary(opsToken) })
 		c.time("GET /exposures, 500 rows", time.Second, func() { g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) })
-		c.time("POST scans, 600 exposures", time.Second, func() { g.scan("d007", minorPatch(day%20), day) })
+		c.time("POST scans, 600 exposures", time.Second, func() { g.scanAll("d007", day, fmt.Sprintf("%s libz %s", e, longVersion(e, day%20, true))) })
 	}
 
 	together := func(name string, call func(i int) wire.Response) {

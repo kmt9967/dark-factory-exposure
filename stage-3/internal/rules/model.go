@@ -15,7 +15,8 @@ type model struct {
 	open  []bool     // by deployment: a plan for the day may upgrade it
 	links [][]int    // by package: those that a requirement, of either, ties it to
 	needs [][]need   // by package: what its releases require
-	edge  []int32    // by holder and required package: the index into needs[holder] plus one
+	row   []int32    // by package: where its row of edge begins, plus one; 0 if it asks nothing
+	edge  []int32    // by holder's row and required package: the index into needs[holder] plus one
 	fit   [][]uint64 // by package: the releases some plan could move to
 
 	outside [][][]uint64 // by package and advisory, see closing
@@ -31,7 +32,7 @@ type need struct {
 func index(in *Input) *model {
 	n := len(in.Packages)
 	m := &model{in: in, pos: make([]int32, len(in.Deployments)*n), open: make([]bool, len(in.Deployments)),
-		links: make([][]int, n), needs: make([][]need, n), edge: make([]int32, n*n),
+		links: make([][]int, n), needs: make([][]need, n), row: make([]int32, n),
 		fit: make([][]uint64, n), outside: make([][][]uint64, n)}
 	for d := range in.Deployments {
 		m.open[d] = in.Deployments[d].OpenOn(in.Day)
@@ -51,7 +52,12 @@ func index(in *Input) *model {
 				}
 				from, to := max(q.From, 0), min(q.To, len(in.Packages[q.Package].Releases))
 				fits = fits && from < to // or no version there is would do
-				k := m.edge[p*n+q.Package]
+				if m.row[p] == 0 {       // rows only for packages that ask: most ask nothing
+					m.row[p] = int32(len(m.edge) + 1)
+					m.edge = append(m.edge, make([]int32, n)...)
+				}
+				at := int(m.row[p]) - 1 + q.Package
+				k := m.edge[at]
 				if k == 0 {
 					nd := need{pkg: q.Package, from: make([]int32, len(releases)), to: make([]int32, len(releases))}
 					for i := range releases {
@@ -59,8 +65,8 @@ func index(in *Input) *model {
 					}
 					m.needs[p] = append(m.needs[p], nd)
 					k = int32(len(m.needs[p]))
-					m.edge[p*n+q.Package] = k
-					if m.edge[q.Package*n+p] == 0 {
+					m.edge[at] = k
+					if m.requires(q.Package, p) == nil {
 						m.links[p] = append(m.links[p], q.Package)
 						m.links[q.Package] = append(m.links[q.Package], p)
 					}
@@ -92,8 +98,10 @@ func (m *model) runs(deployment, pkg int) *Running {
 
 // requires returns what the releases of holder require of pkg, or nil.
 func (m *model) requires(holder, pkg int) *need {
-	if k := m.edge[holder*len(m.in.Packages)+pkg]; k != 0 {
-		return &m.needs[holder][k-1]
+	if row := m.row[holder]; row != 0 {
+		if k := m.edge[int(row)-1+pkg]; k != 0 {
+			return &m.needs[holder][k-1]
+		}
 	}
 	return nil
 }

@@ -18,11 +18,11 @@ import (
 // Core is what the surface asks of the domain core; *core.Service implements it.
 type Core interface {
 	Execute(wire.Request) wire.Response
-	// The two reads of the past take the day asked for, or why it was badly written.
+	// The two reads of the past take what was asked for, or why it was badly written.
 	Deployment(token, id string, asOf *int64, problem string) wire.Response
 	Advisory(token, id string) wire.Response
 	Exposures(token string, q wire.ExposureQuery) wire.Response
-	Summary(token string, asOf *int64, problem string) wire.Response
+	Summary(token string, at wire.Moment, problem string) wire.Response
 	Reset(wire.Fleet) error
 	Export() ([]byte, error)
 	Import([]byte) error
@@ -120,8 +120,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) wire.Response {
 		case get && path[0] == "exposures":
 			return s.core.Exposures(bearer(r), wire.ParseExposureQuery(r.URL.RawQuery))
 		case get && path[0] == "summary":
-			asOf, problem := wire.ParseAsOf(r.URL.RawQuery)
-			return s.core.Summary(bearer(r), asOf, problem)
+			at, problem := wire.ParseMoment(r.URL.RawQuery)
+			return s.core.Summary(bearer(r), at, problem)
 		case post && path[0] == "releases":
 			return s.execute(w, r, wire.OpRelease, path, "")
 		case post && path[0] == "advisories":
@@ -134,6 +134,8 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) wire.Response {
 			return s.execute(w, r, wire.OpYank, path, "")
 		case post && path[0] == "freezes":
 			return s.execute(w, r, wire.OpFreeze, path, "")
+		case post && path[0] == "acceptances":
+			return s.execute(w, r, wire.OpAccept, path, "")
 		}
 	case len(path) == 2:
 		switch {
@@ -156,6 +158,10 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) wire.Response {
 		switch {
 		case path[0] == "advisories" && path[2] == "exploited":
 			return s.execute(w, r, wire.OpExploited, path, path[1])
+		case path[0] == "advisories" && path[2] == "amendments":
+			return s.execute(w, r, wire.OpAmend, path, path[1])
+		case path[0] == "advisories" && path[2] == "withdrawal":
+			return s.execute(w, r, wire.OpWithdraw, path, path[1])
 		case path[0] == "deployments" && path[2] == "scans":
 			return s.execute(w, r, wire.OpScan, path, path[1])
 		case path[0] == "deployments" && path[2] == "changes":

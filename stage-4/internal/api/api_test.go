@@ -22,6 +22,7 @@ type recorder struct {
 	id      string
 	query   wire.ExposureQuery
 	asOf    *int64
+	at      wire.Moment
 	problem string
 	fleet   wire.Fleet
 	doc     string
@@ -50,8 +51,8 @@ func (c *recorder) Exposures(t string, q wire.ExposureQuery) wire.Response {
 	c.token, c.query = t, q
 	return c.answer("exposures")
 }
-func (c *recorder) Summary(t string, asOf *int64, problem string) wire.Response {
-	c.token, c.asOf, c.problem = t, asOf, problem
+func (c *recorder) Summary(t string, at wire.Moment, problem string) wire.Response {
+	c.token, c.at, c.problem = t, at, problem
 	return c.answer("summary")
 }
 func (c *recorder) Reset(f wire.Fleet) error { c.call, c.fleet = "reset", f; return c.err }
@@ -94,6 +95,9 @@ func TestPosts(t *testing.T) {
 		{"/deployments/d%2F1/changes", `{"day":0,"criticality":1}`, wire.OpChange, "d/1"},
 		{"/tokens", `{"role":"feed","token":"n","day":0}`, wire.OpToken, ""},
 		{"/plans", `{"day":0,"slots":1}`, wire.OpPlan, ""},
+		{"/advisories/A%3A1/amendments", `{"day":0,"severity":1}`, wire.OpAmend, "A:1"},
+		{"/advisories/A1/withdrawal", `{"day":0}`, wire.OpWithdraw, "A1"},
+		{"/acceptances", `{"deployment_id":"d1","advisory_id":"A1","until":1,"day":0}`, wire.OpAccept, ""},
 	}
 	for _, c := range cases {
 		core := &recorder{}
@@ -149,6 +153,18 @@ func TestGets(t *testing.T) {
 	if core.call != "summary" {
 		t.Errorf("summary: %+v", core)
 	}
+	send(core, "GET", "/summary?as_of=3&known=5", "")
+	if core.at.AsOf == nil || *core.at.AsOf != 3 || core.at.Known == nil || *core.at.Known != 5 || core.problem != "" {
+		t.Errorf("summary of what was known: %+v %q", core.at, core.problem)
+	}
+	send(core, "GET", "/summary?known=5", "")
+	if core.problem == "" {
+		t.Error("known without as_of was let through")
+	}
+	send(core, "GET", "/deployments/d1?as_of=3&known=x", "")
+	if core.problem != "" || core.asOf == nil || *core.asOf != 3 {
+		t.Errorf("a deployment has no known: %q", core.problem)
+	}
 	if w := send(core, "GET", "/health", ""); w.Code != 200 {
 		t.Errorf("health: %d", w.Code)
 	}
@@ -162,6 +178,9 @@ func TestUnknownRoutes(t *testing.T) {
 		{"POST", "/deployments//scans"}, {"GET", "/deployments/d1/scans"},
 		{"POST", "/deployments/d1/scans/x"}, {"POST", "/advisories/A1"}, {"GET", "/_test/reset"},
 		{"POST", "/_test/export"}, {"GET", "/_test"}, {"OPTIONS", "/releases"},
+		{"GET", "/acceptances"}, {"DELETE", "/acceptances"}, {"POST", "/acceptances/A1"},
+		{"GET", "/advisories/A1/amendments"}, {"DELETE", "/advisories/A1/withdrawal"},
+		{"POST", "/deployments/d1/withdrawal"},
 	} {
 		core := &recorder{}
 		w := send(core, c[0], c[1], "")

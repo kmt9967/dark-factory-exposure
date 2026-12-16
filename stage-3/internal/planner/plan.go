@@ -17,11 +17,11 @@ import "exposure/internal/rules"
 // When slots are left though nothing more gains, rule 4 still asks to close what a set can close.
 // rules.Settle, which every plan goes through, adds that.
 //
-// With Quick the plan is the starting policy's, which needs the least work: many requests are
-// waiting then, and an answer in time matters most.
+// With Quick the plan is that of rules.Quick, which needs the least work: many requests are waiting
+// then, and an answer in time matters most.
 func Plan(in *Input) []Upgrade {
 	if in.Quick || in.Slots <= 0 {
-		return rules.Starting(in)
+		return rules.Quick(in)
 	}
 	return spend(in, judgeAll(in, learn(in), newestOutside(in.Packages))).upgrades()
 }

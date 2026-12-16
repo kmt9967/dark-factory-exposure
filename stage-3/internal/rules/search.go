@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"encoding/binary"
 	"math"
 	"slices"
 )
@@ -63,11 +64,45 @@ func (d *Draft) closingSets(deployment, pkg, advisory int) (sets [][]Upgrade, co
 	if running == nil || d.planned[deployment*len(d.m.in.Packages)+pkg] != 0 {
 		return nil, false, false
 	}
-	allowed := make([]uint64, d.m.words(pkg))
-	for r := d.m.closing(pkg, advisory, running.Release+1); r >= 0; r = d.m.closing(pkg, advisory, r+1) {
-		put(allowed, r)
-	}
+	allowed := slices.Clone(d.m.closing(pkg, advisory))
+	trim(allowed, running.Release+1, len(d.m.in.Packages[pkg].Releases))
 	return d.find(deployment, pkg, allowed, 1)
+}
+
+// shared finds one set with the fewest upgrades that moves the package to an allowed release.
+// Deployments that run the same, with the same on the plan, share the answer: when a set was
+// found for one with slots to spare for any other, it is as small as any for the next, and no
+// search is needed if the plan still has room for it.
+func (d *Draft) shared(deployment, pkg int, allowed []uint64) (set []Upgrade, costly, cut bool) {
+	key := d.signature(deployment)
+	key = binary.AppendUvarint(key, uint64(pkg))
+	for _, w := range allowed {
+		key = binary.LittleEndian.AppendUint64(key, w)
+	}
+	if answer, ok := d.answers[string(key)]; ok {
+		if answer == nil {
+			return nil, false, false
+		}
+		set = slices.Clone(answer)
+		for i := range set {
+			set[i].Deployment = deployment
+		}
+		if d.Allows(set) {
+			return set, false, false
+		}
+		set = nil
+	}
+	sets, costly, cut := d.find(deployment, pkg, allowed, 1)
+	if len(sets) > 0 {
+		set = sets[0]
+	}
+	if !costly && !cut {
+		if d.answers == nil {
+			d.answers = map[string][]Upgrade{}
+		}
+		d.answers[string(key)] = set
+	}
+	return set, costly, cut
 }
 
 // find returns the best sets that move the package to one of the allowed releases, all newer
@@ -123,14 +158,10 @@ func (s *search) visit(dom []uint64) {
 			continue
 		}
 		size++
-		price := 1
-		n := 0
-		each(mine, func(r int) bool {
-			n++
-			price = min(price, s.d.price(v.pkg, r))
-			return true
-		})
-		cost += price
+		n := count(mine)
+		if t := s.d.taken[v.pkg]; t == nil || !intersect(mine, t) {
+			cost++ // no release it can move to is on the plan already
+		}
 		if n > 1 && n < fewest {
 			branch, fewest = i, n
 		}

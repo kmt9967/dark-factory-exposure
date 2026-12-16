@@ -1,40 +1,74 @@
 package rules
 
 import (
+	"math"
 	"math/bits"
 	"slices"
 )
 
-// model is an Input with the indexes the rules are read through. Tables that only some plans
-// need are built when they are first asked for.
+// model is an Input with the indexes the rules are read through. Sets of releases are bitsets,
+// so that a whole package is judged in a few words. Tables that only some plans need are built
+// when they are first asked for.
 type model struct {
-	in     *Input
-	pos    []int32          // by deployment and package: the index into Running plus one
-	links  [][]int          // by package: those that a requirement, of either, ties it to
-	open   []bool           // by deployment: a plan for the day may upgrade it
-	next   [][][]int32      // see closing
-	compat map[int][]uint64 // see compatible
+	in    *Input
+	pos   []int32    // by deployment and package: the index into Running plus one
+	open  []bool     // by deployment: a plan for the day may upgrade it
+	links [][]int    // by package: those that a requirement, of either, ties it to
+	needs [][]need   // by package: what its releases require
+	edge  []int32    // by holder and required package: the index into needs[holder] plus one
+	fit   [][]uint64 // by package: the releases some plan could move to
+
+	outside [][][]uint64 // by package and advisory, see closing
+}
+
+// need is what the releases of one package, the holder, require of another.
+type need struct {
+	pkg      int
+	from, to []int32    // by release of the holder; everything, also -1, where it asks nothing
+	rows     [][]uint64 // see met
 }
 
 func index(in *Input) *model {
 	n := len(in.Packages)
-	m := &model{in: in, pos: make([]int32, len(in.Deployments)*n), links: make([][]int, n),
-		open: make([]bool, len(in.Deployments)), next: make([][][]int32, n)}
+	m := &model{in: in, pos: make([]int32, len(in.Deployments)*n), open: make([]bool, len(in.Deployments)),
+		links: make([][]int, n), needs: make([][]need, n), edge: make([]int32, n*n),
+		fit: make([][]uint64, n), outside: make([][][]uint64, n)}
 	for d := range in.Deployments {
 		m.open[d] = in.Deployments[d].OpenOn(in.Day)
 		for i := range in.Deployments[d].Running {
 			m.pos[d*n+in.Deployments[d].Running[i].Package] = int32(i + 1)
 		}
 	}
-	linked := make([]bool, n*n)
 	for p := range in.Packages {
-		for r := range in.Packages[p].Releases {
-			for _, q := range in.Packages[p].Releases[r].Requires {
-				if q.Package >= 0 && q.Package != p && !linked[p*n+q.Package] {
-					linked[p*n+q.Package], linked[q.Package*n+p] = true, true
-					m.links[p] = append(m.links[p], q.Package)
-					m.links[q.Package] = append(m.links[q.Package], p)
+		releases := in.Packages[p].Releases
+		m.fit[p] = make([]uint64, m.words(p))
+		for r := range releases {
+			fits := !releases[r].Yanked
+			for _, q := range releases[r].Requires {
+				if q.Package < 0 || q.Package == p {
+					fits = fits && q.Package == p
+					continue
 				}
+				from, to := max(q.From, 0), min(q.To, len(in.Packages[q.Package].Releases))
+				fits = fits && from < to // or no version there is would do
+				k := m.edge[p*n+q.Package]
+				if k == 0 {
+					nd := need{pkg: q.Package, from: make([]int32, len(releases)), to: make([]int32, len(releases))}
+					for i := range releases {
+						nd.from[i], nd.to[i] = -1, math.MaxInt32
+					}
+					m.needs[p] = append(m.needs[p], nd)
+					k = int32(len(m.needs[p]))
+					m.edge[p*n+q.Package] = k
+					if m.edge[q.Package*n+p] == 0 {
+						m.links[p] = append(m.links[p], q.Package)
+						m.links[q.Package] = append(m.links[q.Package], p)
+					}
+				}
+				m.needs[p][k-1].from[r], m.needs[p][k-1].to[r] = int32(from), int32(to)
+			}
+			if fits {
+				put(m.fit[p], r)
 			}
 		}
 	}
@@ -56,42 +90,56 @@ func (m *model) runs(deployment, pkg int) *Running {
 	return &m.in.Deployments[deployment].Running[i-1]
 }
 
-// closing returns the oldest release from index from on that closes an exposure to the
-// advisory (it lies outside its ranges and is not yanked), or -1.
-func (m *model) closing(pkg, advisory, from int) int {
-	if m.next[pkg] == nil {
-		m.next[pkg] = make([][]int32, len(m.in.Packages[pkg].Advisories))
+// requires returns what the releases of holder require of pkg, or nil.
+func (m *model) requires(holder, pkg int) *need {
+	if k := m.edge[holder*len(m.in.Packages)+pkg]; k != 0 {
+		return &m.needs[holder][k-1]
 	}
-	next := m.next[pkg][advisory]
-	if next == nil {
-		releases, inside := m.in.Packages[pkg].Releases, m.in.Packages[pkg].Advisories[advisory].Inside
-		next = make([]int32, len(releases)+1)
-		next[len(releases)] = -1
-		for r := len(releases) - 1; r >= 0; r-- {
-			next[r] = next[r+1]
-			if !inside[r] && !releases[r].Yanked {
-				next[r] = int32(r)
+	return nil
+}
+
+func (nd *need) accepts(release, version int) bool {
+	return int(nd.from[release]) <= version && version < int(nd.to[release])
+}
+
+// met returns the releases of the holder that are satisfied with the required package at the
+// version, -1 for a package that is not run.
+func (m *model) met(holder int, nd *need, version int) []uint64 {
+	if nd.rows == nil {
+		nd.rows = make([][]uint64, len(m.in.Packages[nd.pkg].Releases)+1)
+	}
+	row := nd.rows[version+1]
+	if row == nil {
+		row = make([]uint64, m.words(holder))
+		for r := range nd.from {
+			if nd.accepts(r, version) {
+				put(row, r)
 			}
 		}
-		m.next[pkg][advisory] = next
+		nd.rows[version+1] = row
 	}
-	if from >= len(next) {
-		return -1
-	}
-	return int(next[from])
+	return row
 }
 
-// requirementOn returns what the release requires of the package, if anything.
-func requirementOn(r *Release, pkg int) (Requirement, bool) {
-	for _, q := range r.Requires {
-		if q.Package == pkg {
-			return q, true
+// closing returns the releases that close an exposure to the advisory: outside its ranges and
+// not yanked.
+func (m *model) closing(pkg, advisory int) []uint64 {
+	if m.outside[pkg] == nil {
+		m.outside[pkg] = make([][]uint64, len(m.in.Packages[pkg].Advisories))
+	}
+	set := m.outside[pkg][advisory]
+	if set == nil {
+		releases, inside := m.in.Packages[pkg].Releases, m.in.Packages[pkg].Advisories[advisory].Inside
+		set = make([]uint64, m.words(pkg))
+		for r := range releases {
+			if !inside[r] && !releases[r].Yanked {
+				put(set, r)
+			}
 		}
+		m.outside[pkg][advisory] = set
 	}
-	return Requirement{}, false
+	return set
 }
-
-func (q Requirement) accepts(release int) bool { return release >= q.From && release < q.To }
 
 // words is how many words a bitset of the package's releases takes.
 func (m *model) words(pkg int) int { return (len(m.in.Packages[pkg].Releases) + 63) / 64 }
@@ -107,6 +155,44 @@ func intersect(a, b []uint64) bool {
 		}
 	}
 	return false
+}
+
+func and(a, b []uint64) {
+	for i := range a {
+		a[i] &= b[i]
+	}
+}
+
+func or(a, b []uint64) {
+	for i := range a {
+		a[i] |= b[i]
+	}
+}
+
+// span is the bits of word w that stand for releases in [from, to).
+func span(w, from, to int) uint64 {
+	lo, hi := max(from-w*64, 0), min(to-w*64, 64)
+	if lo >= hi {
+		return 0
+	}
+	return (^uint64(0) >> (64 - hi)) &^ (1<<lo - 1)
+}
+
+// trim removes the releases outside [from, to).
+func trim(set []uint64, from, to int) {
+	for w := range set {
+		set[w] &= span(w, from, to)
+	}
+}
+
+// first is the lowest member of both sets, or -1.
+func first(a, b []uint64) int {
+	for i := range a {
+		if w := a[i] & b[i]; w != 0 {
+			return i*64 + bits.TrailingZeros64(w)
+		}
+	}
+	return -1
 }
 
 func count(set []uint64) int {
@@ -128,40 +214,4 @@ func each(set []uint64, visit func(int) bool) {
 	}
 }
 
-// compatible returns, for every release x of package h, the releases of package q that may run
-// beside it when either of the two is upgraded: the requirements of both on each other hold.
-// Row x starts at x*words(q).
-func (m *model) compatible(h, q int) []uint64 {
-	key := h*len(m.in.Packages) + q
-	if table, ok := m.compat[key]; ok {
-		return table
-	}
-	mine, theirs := m.in.Packages[h].Releases, m.in.Packages[q].Releases
-	w := m.words(q)
-	table := make([]uint64, len(mine)*w)
-	for x := range mine {
-		from, to := 0, len(theirs)
-		if need, ok := requirementOn(&mine[x], q); ok {
-			from, to = max(need.From, 0), min(need.To, len(theirs))
-		}
-		for y := from; y < to; y++ {
-			put(table[x*w:(x+1)*w], y)
-		}
-	}
-	for y := range theirs {
-		need, ok := requirementOn(&theirs[y], h)
-		if !ok {
-			continue
-		}
-		for x := range mine {
-			if !need.accepts(x) {
-				drop(table[x*w:(x+1)*w], y)
-			}
-		}
-	}
-	if m.compat == nil {
-		m.compat = map[int][]uint64{}
-	}
-	m.compat[key] = table
-	return table
-}
+func (q Requirement) accepts(release int) bool { return release >= q.From && release < q.To }

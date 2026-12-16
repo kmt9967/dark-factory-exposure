@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/binary"
+	"math/bits"
 	"slices"
 )
 
@@ -24,6 +25,20 @@ type variable struct {
 
 func (c *choices) of(dom []uint64, v int) []uint64 { return dom[c.vars[v].from:c.vars[v].to] }
 
+// signature says what the deployment runs today and after the plan. Deployments with the same
+// signature have the same choices and the same sets.
+func (d *Draft) signature(deployment int) []byte {
+	key := make([]byte, 0, 4*len(d.m.in.Deployments[deployment].Running))
+	for i := range d.m.in.Packages {
+		if release, _, runs := d.version(deployment, i); runs {
+			key = binary.AppendUvarint(key, uint64(i))
+			key = binary.AppendUvarint(key, uint64(d.m.runs(deployment, i).Release))
+			key = binary.AppendUvarint(key, uint64(release))
+		}
+	}
+	return key
+}
+
 // choicesOf returns the deployment's choices, narrowed until they agree with one another.
 func (d *Draft) choicesOf(deployment int) *choices {
 	if c := d.choices[deployment]; c != nil {
@@ -35,8 +50,11 @@ func (d *Draft) choicesOf(deployment int) *choices {
 	words := 0
 	for i := range running {
 		c.at[i] = -1
-		p := running[i].Package
-		if !slices.ContainsFunc(m.links[p], func(q int) bool { return m.runs(deployment, q) != nil }) {
+	}
+	// In package order, so that deployments that run the same lay their choices out alike.
+	for p := range m.in.Packages {
+		i := int(m.pos[deployment*len(m.in.Packages)+p]) - 1
+		if i < 0 || !slices.ContainsFunc(m.links[p], func(q int) bool { return m.runs(deployment, q) != nil }) {
 			continue
 		}
 		c.at[i] = len(c.vars)
@@ -46,47 +64,42 @@ func (d *Draft) choicesOf(deployment int) *choices {
 	}
 	for v := range c.vars {
 		for _, q := range m.links[c.vars[v].pkg] {
-			if m.runs(deployment, q) != nil {
-				c.vars[v].next = append(c.vars[v].next, c.at[m.pos[deployment*len(m.in.Packages)+q]-1])
+			if i := m.pos[deployment*len(m.in.Packages)+q]; i != 0 {
+				c.vars[v].next = append(c.vars[v].next, c.at[i-1])
 			}
 		}
 	}
 
-	// Deployments that run the same and have the same on the plan have the same choices.
-	var key []byte
-	for _, v := range c.vars {
-		release, _, _ := d.version(deployment, v.pkg)
-		key = binary.AppendUvarint(key, uint64(v.pkg))
-		key = binary.AppendUvarint(key, uint64(v.stay))
-		key = binary.AppendUvarint(key, uint64(release))
-	}
+	key := d.signature(deployment)
 	if dom, ok := d.alike[string(key)]; ok {
 		c.dom = slices.Clone(dom)
 		d.choices[deployment] = c
 		return c
 	}
-
 	c.dom = make([]uint64, words)
 	all := make([]int, len(c.vars))
 	for i := range c.vars {
 		all[i] = i
 		v, dom := &c.vars[i], c.of(c.dom, i)
 		if v.planned {
-			release, _, _ := d.version(deployment, v.pkg)
-			put(dom, release)
+			put(dom, d.at(deployment, v.pkg))
 			continue
 		}
-		put(dom, v.stay)
-		releases := m.in.Packages[v.pkg].Releases
-		full := d.Free() <= 0
-		for r := v.stay + 1; r < len(releases); r++ {
-			if !releases[r].Yanked && !(full && d.price(v.pkg, r) != 0) &&
-				!slices.ContainsFunc(releases[r].Requires, func(q Requirement) bool {
-					return m.runs(deployment, q.Package) == nil
-				}) {
-				put(dom, r)
+		copy(dom, m.fit[v.pkg])
+		for k := range m.needs[v.pkg] {
+			if nd := &m.needs[v.pkg][k]; m.runs(deployment, nd.pkg) == nil {
+				and(dom, m.met(v.pkg, nd, -1))
 			}
 		}
+		trim(dom, v.stay+1, len(m.in.Packages[v.pkg].Releases))
+		if d.Free() <= 0 { // only what is on the plan already costs nothing
+			if t := d.taken[v.pkg]; t != nil {
+				and(dom, t)
+			} else {
+				clear(dom)
+			}
+		}
+		put(dom, v.stay)
 	}
 	d.propagate(c, c.dom, all, nil)
 	if d.alike == nil {
@@ -143,10 +156,11 @@ func (d *Draft) propagate(c *choices, dom []uint64, changed []int, steps *int) b
 				}
 				*steps--
 			}
-			if !d.revise(c, dom, a, b) {
+			lost, left := d.revise(c, dom, a, b)
+			if !lost {
 				continue
 			}
-			if count(c.of(dom, a)) == 0 {
+			if !left {
 				return false
 			}
 			if !queued[a] {
@@ -158,22 +172,43 @@ func (d *Draft) propagate(c *choices, dom []uint64, changed []int, steps *int) b
 }
 
 // revise removes the releases of a that nothing left of b may run beside, and tells whether
-// there was one. Two packages that both stay as they are need no partner: rule 3 leaves a
-// requirement that was broken before alone.
-func (d *Draft) revise(c *choices, dom []uint64, a, b int) bool {
+// there was one and whether any release of a is left. Two releases may run beside each other
+// when the requirements of both hold; two packages that both stay as they are need not, for
+// rule 3 leaves a requirement that was broken before alone.
+func (d *Draft) revise(c *choices, dom []uint64, a, b int) (lost, left bool) {
 	va, vb := &c.vars[a], &c.vars[b]
-	table := d.m.compatible(va.pkg, vb.pkg)
-	theirs := c.of(dom, b)
-	w := len(theirs)
-	stays := has(theirs, vb.stay) && !vb.planned
-	mine := c.of(dom, a)
-	removed := false
-	each(mine, func(x int) bool {
-		if !(stays && x == va.stay && !va.planned) && !intersect(table[x*w:(x+1)*w], theirs) {
-			drop(mine, x)
-			removed = true
+	mine, theirs := c.of(dom, a), c.of(dom, b)
+	mineAsks, theirsAsk := d.m.requires(va.pkg, vb.pkg), d.m.requires(vb.pkg, va.pkg)
+	stays := !vb.planned && has(theirs, vb.stay)
+	releases := len(d.m.in.Packages[vb.pkg].Releases)
+	for w := range mine {
+		for rest := mine[w]; rest != 0; rest &= rest - 1 {
+			x := w*64 + bits.TrailingZeros64(rest)
+			if stays && x == va.stay && !va.planned {
+				continue
+			}
+			from, to := 0, releases
+			if mineAsks != nil {
+				from, to = max(int(mineAsks.from[x]), 0), min(int(mineAsks.to[x]), releases)
+			}
+			var accept []uint64 // the releases of b that accept x; nil for all
+			if theirsAsk != nil {
+				accept = d.m.met(vb.pkg, theirsAsk, x)
+			}
+			partner := false
+			for i := from / 64; i*64 < to && !partner; i++ {
+				word := theirs[i] & span(i, from, to)
+				if accept != nil {
+					word &= accept[i]
+				}
+				partner = word != 0
+			}
+			if !partner {
+				mine[w] &^= 1 << (x % 64)
+				lost = true
+			}
 		}
-		return true
-	})
-	return removed
+		left = left || mine[w] != 0
+	}
+	return lost, left
 }

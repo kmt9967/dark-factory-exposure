@@ -6,13 +6,14 @@ import "slices"
 type Draft struct {
 	m        *model
 	upgrades []Upgrade
-	planned  []int32  // by deployment and package: the release it moves to plus one
-	taken    [][]bool // by package and release, for shared packages: the releases with a slot
-	used     int      // slots
+	planned  []int32    // by deployment and package: the release it moves to plus one
+	taken    [][]uint64 // by package, for shared ones: the releases with a slot
+	used     int        // slots
 
-	steps   int        // that searches may still take, see planSteps
-	choices []*choices // by deployment, built when a search first needs them
-	alike   map[string][]uint64
+	steps   int                  // that searches may still take, see planSteps
+	choices []*choices           // by deployment, built when a search first needs them
+	alike   map[string][]uint64  // see choicesOf
+	answers map[string][]Upgrade // see shared
 }
 
 // NewDraft starts an empty plan.
@@ -20,7 +21,7 @@ func NewDraft(in *Input) *Draft {
 	return &Draft{
 		m: index(in), upgrades: []Upgrade{},
 		planned: make([]int32, len(in.Deployments)*len(in.Packages)),
-		taken:   make([][]bool, len(in.Packages)),
+		taken:   make([][]uint64, len(in.Packages)),
 		steps:   planSteps,
 		choices: make([]*choices, len(in.Deployments)),
 	}
@@ -35,7 +36,7 @@ func (d *Draft) Upgrades() []Upgrade { return d.upgrades }
 // price is the number of further slots that moving a deployment to the release takes: none
 // when the release of a shared package is on the plan already.
 func (d *Draft) price(pkg, release int) int {
-	if t := d.taken[pkg]; t != nil && t[release] {
+	if t := d.taken[pkg]; t != nil && has(t, release) {
 		return 0
 	}
 	return 1
@@ -91,6 +92,14 @@ func (d *Draft) problem(u Upgrade) string {
 	return ""
 }
 
+// at is the version of the package after the plan, or -1 when the deployment does not run it.
+func (d *Draft) at(deployment, pkg int) int {
+	if release, _, runs := d.version(deployment, pkg); runs {
+		return release
+	}
+	return -1
+}
+
 // holds tells whether the deployment, after the plan, runs what the requirement asks for.
 func (d *Draft) holds(deployment int, q Requirement) bool {
 	release, _, runs := d.version(deployment, q.Package)
@@ -108,12 +117,11 @@ func (d *Draft) keeps(deployment int, moved []Upgrade) bool {
 			}
 		}
 		for _, h := range d.m.links[u.Package] {
-			release, _, runs := d.version(deployment, h)
-			if !runs {
+			nd := d.m.requires(h, u.Package)
+			if nd == nil {
 				continue
 			}
-			if q, ok := requirementOn(&packages[h].Releases[release], u.Package); ok &&
-				!q.accepts(u.Release) {
+			if release := d.at(deployment, h); release >= 0 && !nd.accepts(release, u.Release) {
 				return false
 			}
 		}
@@ -156,9 +164,9 @@ func (d *Draft) Add(set []Upgrade) {
 		d.planned[u.Deployment*len(d.m.in.Packages)+u.Package] = int32(u.Release + 1)
 		if p := &d.m.in.Packages[u.Package]; p.Shared {
 			if d.taken[u.Package] == nil {
-				d.taken[u.Package] = make([]bool, len(p.Releases))
+				d.taken[u.Package] = make([]uint64, d.m.words(u.Package))
 			}
-			d.taken[u.Package][u.Release] = true
+			put(d.taken[u.Package], u.Release)
 		}
 		d.upgrades = append(d.upgrades, u)
 	}

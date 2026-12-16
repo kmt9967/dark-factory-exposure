@@ -62,7 +62,7 @@ func Settle(in *Input, proposed []Upgrade) (plan []Upgrade, faults []string) {
 		}
 	}
 
-	if d.Free() > 0 {
+	if d.Free() > 0 && d.wastes() {
 		lawful := len(d.upgrades)
 		newWalk(d).run(true)
 		for _, u := range d.upgrades[lawful:] {
@@ -133,11 +133,11 @@ func (d *Draft) broken(deployment int, upgrades []Upgrade) (holder, named int, f
 			}
 		}
 		for _, h := range d.m.links[u.Package] {
-			other, _, runs := d.version(deployment, h)
-			if !runs {
+			nd := d.m.requires(h, u.Package)
+			if nd == nil {
 				continue
 			}
-			if q, ok := requirementOn(&packages[h].Releases[other], u.Package); ok && !q.accepts(release) {
+			if other := d.at(deployment, h); other >= 0 && !nd.accepts(other, release) {
 				return h, u.Package, true
 			}
 		}

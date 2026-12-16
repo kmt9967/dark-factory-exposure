@@ -118,11 +118,11 @@ func (s *Service) answer(r *wire.Request) (answer wire.Response, readBody func()
 // commit stores a record and then applies it. An error means that neither happened. The caller
 // holds s.deciding.
 func (s *Service) commit(r *record) error {
-	data, err := encodeRecord(r)
+	head, err := encodeHead(r)
 	if err != nil {
 		return err
 	}
-	at, err := s.journal.Append(data)
+	at, err := s.journal.Append(head, r.Body)
 	if err != nil {
 		return err
 	}

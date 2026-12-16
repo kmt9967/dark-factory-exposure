@@ -18,7 +18,7 @@ func (s *Service) Reset(f wire.Fleet) error {
 	if err := fresh.apply(r, journal.Place{}); err != nil {
 		return err
 	}
-	data, err := encodeRecord(r)
+	data, err := encodeHead(r) // all of it: a reset has no answer
 	if err != nil {
 		return err
 	}
@@ -97,6 +97,6 @@ func (s *Service) Export() ([]byte, error) {
 	s.deciding.Unlock()
 
 	s.exported = nil // lets the old document go before the new one is built
-	s.exported, s.exportedAt = journal.EncodeDocument(blocks), at
+	s.exported, s.exportedAt = journal.EncodeDocument(blocks()), at
 	return s.exported, nil
 }

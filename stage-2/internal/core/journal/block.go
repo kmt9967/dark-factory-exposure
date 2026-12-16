@@ -22,6 +22,9 @@ type Block struct {
 
 func newBlock(data []byte) Block { return Block{data: data, sum: sha256.Sum256(data)} }
 
+// recordHead is how many bytes appendRecord puts in front of a record.
+const recordHead = 4
+
 // appendRecord adds a record to the uncompressed content of a block: its length, then itself.
 func appendRecord(to, record []byte) []byte {
 	to = binary.LittleEndian.AppendUint32(to, uint32(len(record)))

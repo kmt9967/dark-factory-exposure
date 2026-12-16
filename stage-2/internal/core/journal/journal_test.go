@@ -58,13 +58,13 @@ func TestRecordsComeBackInOrder(t *testing.T) {
 	add(700, 1000)
 	add(2, 2*blockSize)
 	add(3, 0)
-	check(contents(t, j.Blocks()))
+	check(contents(t, j.Blocks()()))
 	j.Close()
 
 	j, got := open(t, dir)
 	check(got)
 	add(5, 10)
-	blocks := j.Blocks()
+	blocks := j.Blocks()()
 	j.Close()
 
 	decoded, err := DecodeDocument(EncodeDocument(blocks))
@@ -76,7 +76,7 @@ func TestRecordsComeBackInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	add(5, 10)
-	check(contents(t, j.Blocks()))
+	check(contents(t, j.Blocks()()))
 	if got := contents(t, blocks); len(got) != len(want)-5 {
 		t.Errorf("blocks handed out earlier now hold %d records", len(got))
 	}
@@ -230,7 +230,7 @@ func TestPlacesStayRight(t *testing.T) {
 	add(400)
 	check()
 
-	blocks := j.Blocks()
+	blocks := j.Blocks()()
 	j.Close()
 	var err error
 	if j, err = Create(dir, blocks); err != nil {

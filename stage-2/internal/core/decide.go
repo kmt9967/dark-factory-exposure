@@ -248,21 +248,12 @@ func (s *state) makePlan(b wire.Plan, plan propose) (*event, wire.Response, *ref
 		return nil, wire.Response{}, alreadyPlanned(b.Day)
 	}
 	upgrades := s.upgrades(b.Day, b.Slots, plan)
-	views := make([]wire.UpgradeView, len(upgrades))
 	moves := make(numbers, 0, 2*len(upgrades))
-	for i, u := range upgrades {
-		p := s.packages[u.Package]
-		r := p.releases[u.Release]
-		views[i] = wire.UpgradeView{
-			DeploymentID: s.deployments[u.Deployment].id, Ecosystem: p.ecosystem,
-			Package: p.name, Version: r.version.String(),
-		}
-		moves = append(moves, u.Deployment, r.number)
+	for _, u := range upgrades {
+		moves = append(moves, u.Deployment, s.packages[u.Package].releases[u.Release].number)
 	}
 	return &event{Plan: &planEvent{Day: b.Day, Slots: b.Slots, Moves: moves}},
-		wire.JSON(201, wire.PlanBody{Plan: wire.PlanView{
-			Day: b.Day, Slots: b.Slots, Upgrades: views,
-		}}), nil
+		wire.Response{Status: 201, Body: s.planBody(b, upgrades)}, nil
 }
 
 func (s *state) yankRelease(b wire.Yank) (*event, wire.Response, *refusal) {

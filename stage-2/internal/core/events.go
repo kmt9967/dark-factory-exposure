@@ -210,7 +210,8 @@ type record struct {
 	Body    []byte `json:"-"`
 }
 
-func encodeRecord(r *record) ([]byte, error) {
+// encodeHead returns the stored form of a record up to its Body, which follows as it is.
+func encodeHead(r *record) ([]byte, error) {
 	written := ""
 	if r.Event != nil && r.Event.Scan != nil {
 		written = r.Event.Scan.Written
@@ -220,11 +221,8 @@ func encodeRecord(r *record) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]byte, 0, len(head)+1+len(written)+len(r.Body))
-	out = append(out, head...)
-	out = append(out, '\n') // JSON escapes line breaks, so the first one ends the head
-	out = append(out, written...)
-	return append(out, r.Body...), nil
+	head = append(head, '\n') // JSON escapes line breaks, so the first one ends the head
+	return append(head, written...), nil
 }
 
 // decodeRecord reads a record. Its Body shares memory with data.

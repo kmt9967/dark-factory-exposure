@@ -28,6 +28,7 @@ func TestLimits(t *testing.T) {
 	for _, e := range []version.Ecosystem{version.Plain, version.Crane} {
 		t.Run("one package for all, "+string(e), func(t *testing.T) { onePackageForAll(t, e) })
 	}
+	t.Run("same packages for all", func(t *testing.T) { samePackagesForAll(t) })
 }
 
 const (
@@ -216,7 +217,7 @@ func restartRaw(t *testing.T, doc []byte, summary string) {
 	if err := g.s.Import(doc); err != nil {
 		t.Fatal(err)
 	}
-	blocks := g.s.journal.Blocks()
+	blocks := g.s.journal.Blocks()()
 	g.s.Close()
 	g.dir = t.TempDir()
 	g.open()
@@ -307,40 +308,82 @@ func onePackageForAll(t *testing.T, e version.Ecosystem) {
 		c.time("POST scans, 600 exposures", time.Second, func() { g.scanAll("d007", day, fmt.Sprintf("%s libz %s", e, longVersion(e, day%20, true))) })
 	}
 
-	together := func(name string, call func(i int) wire.Response) {
-		for round := range 5 {
-			var all sync.WaitGroup
-			c.time(name, time.Second, func() {
-				for i := range 50 {
-					all.Add(1)
-					go func() {
-						defer all.Done()
-						if r := call(round*50 + i); r.Status != 200 && r.Status != 201 && r.Status != 409 {
-							t.Errorf("%s: %s", name, r.Body)
-						}
-					}()
-				}
-				all.Wait()
-			})
-		}
-	}
-	// Days rise in the order the requests are decided in, so that none is refused as stale.
-	var next sync.Mutex
-	day := 100
-	together("50 plans at once, all carried out", func(int) wire.Response {
-		next.Lock()
-		day++
-		r := request(opsToken, "plans", "", fmt.Sprint("plan", day), fmt.Sprintf(`{"day":%d,"slots":1000}`, day))
-		g.s.plansWaiting.Add(1) // as if all 50 stood at the service's own lock
-		a := g.s.Execute(r)
-		g.s.plansWaiting.Add(-1)
-		next.Unlock()
-		return a
-	})
-	together("50 summaries at once", func(int) wire.Response { return g.s.Summary(opsToken) })
-	together("50 exposure pages at once", func(i int) wire.Response {
+	burstOfPlans(c, g, 100)
+	together(c, "50 summaries at once", func(int) wire.Response { return g.s.Summary(opsToken) })
+	together(c, "50 exposure pages at once", func(i int) wire.Response {
 		return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, AfterDeployment: fmt.Sprintf("d%03d", i%300), AfterAdvisory: "A"})
 	})
 	c.print()
 	g.s.Close()
+}
+
+// together makes 50 calls at once, five times.
+func together(c *clock, name string, call func(i int) wire.Response) {
+	for round := range 5 {
+		var all sync.WaitGroup
+		c.time(name, time.Second, func() {
+			for i := range 50 {
+				all.Add(1)
+				go func() {
+					defer all.Done()
+					if r := call(round*50 + i); r.Status != 200 && r.Status != 201 && r.Status != 409 {
+						c.t.Errorf("%s: %s", name, r.Body)
+					}
+				}()
+			}
+			all.Wait()
+		})
+	}
+}
+
+// burstOfPlans asks for 50 plans at once. Their days, the ones after day, rise in the order the
+// requests are decided in, so that none is refused as stale.
+func burstOfPlans(c *clock, g *rig, day int) {
+	var next sync.Mutex
+	together(c, "50 plans at once, all carried out", func(int) wire.Response {
+		next.Lock()
+		defer next.Unlock()
+		day++
+		r := request(opsToken, "plans", "", fmt.Sprint("plan", day), fmt.Sprintf(`{"day":%d,"slots":1000}`, day))
+		g.s.plansWaiting.Add(1) // as if all 50 stood at the service's own lock
+		defer g.s.plansWaiting.Add(-1)
+		return g.s.Execute(r)
+	})
+}
+
+// samePackagesForAll gives the longest plans: every deployment runs the same 30 packages, so one
+// slot serves many deployments, and 1,000 slots can move nearly everything that runs.
+func samePackagesForAll(t *testing.T) {
+	c := &clock{t: t}
+	g := &rig{t: t, dir: t.TempDir()}
+	g.open()
+	defer func() { g.s.Close() }()
+	g.reset(fullFleet())
+	ecosystem := func(p int) version.Ecosystem { return ecosystems[p%len(ecosystems)] }
+	const perPackage = fullReleases / fullRunning
+	for p := range fullRunning {
+		for n := range perPackage {
+			g.releaseIn(string(ecosystem(p)), longName(p), 0, longVersion(ecosystem(p), n, false))
+		}
+	}
+	for d := range fullDeployments {
+		entries := make([]string, fullRunning)
+		for p := range entries {
+			entries[p] = fmt.Sprintf("%s %s %s", ecosystem(p), longName(p),
+				longVersion(ecosystem(p), 20+(d*7+p*11)%30, true))
+		}
+		g.scanAll(fmt.Sprintf("d%03d", d), 0, entries...)
+	}
+	for i := range fullAdvisories {
+		p := i % fullRunning
+		g.adviseIn(string(ecosystem(p)), fmt.Sprintf("ADV-%04d", i), longName(p),
+			fmt.Sprintf(`{"introduced":null,"fixed":%q}`, longVersion(ecosystem(p), 50+(i*13)%50, false)), i%101, 0)
+	}
+	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken).Body, memory())
+	for day := 1; day <= 10; day++ {
+		c.planAndSplit(g, day)
+	}
+	burstOfPlans(c, g, 100)
+	t.Logf("memory: %s", memory())
+	c.print()
 }

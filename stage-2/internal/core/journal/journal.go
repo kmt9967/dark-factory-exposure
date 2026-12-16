@@ -17,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,14 +46,19 @@ var errUnknownFrame = errors.New("unknown kind of frame")
 
 var checksums = crc32.MakeTable(crc32.Castagnoli)
 
-// Journal is an open journal. Append, Blocks and Close must not run at the same time.
+// Journal is an open journal. Append, Find, Blocks and Close must not run at the same time.
 type Journal struct {
 	file  *os.File
 	size  int64 // the length up to which the file is good
 	frame []byte
 
-	blocks  []Block // everything but the youngest records
-	pending []byte  // the youngest records, not yet a block
+	// All records again, the oldest first: in blocks, in blocks still being compressed, and the
+	// youngest ones, which are not yet a block. What pending holds is only ever added to.
+	blocks   []Block
+	packing  []*packing
+	unpacked int // bytes in packing
+	pending  []byte
+	turn     chan struct{} // held by the block that is being compressed
 
 	unsynced atomic.Bool
 	stop     chan struct{}
@@ -77,13 +83,17 @@ func Open[R any](dir string, decode func(record []byte) (R, error), apply func(R
 	if err != nil {
 		return nil, err
 	}
-	j := &Journal{file: file}
+	j := newJournal(file)
 	if err := load(j, decode, apply); err != nil {
 		file.Close()
 		return nil, fmt.Errorf("journal in %s: %w", dir, err)
 	}
 	j.startSyncing()
 	return j, nil
+}
+
+func newJournal(file *os.File) *Journal {
+	return &Journal{file: file, turn: make(chan struct{}, 1)}
 }
 
 // Create replaces the journal in dir by one that holds the given blocks. It happens completely
@@ -94,7 +104,8 @@ func Create(dir string, blocks []Block) (*Journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &Journal{file: file, blocks: blocks}
+	j := newJournal(file)
+	j.blocks = blocks
 	if err = j.writeAll(); err == nil {
 		err = os.Rename(temp, filepath.Join(dir, fileName))
 	}
@@ -139,10 +150,11 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 
-// Append stores one record. When it returns nil, the record survives the end of the process.
-// When it returns an error, the record is not part of the journal.
-func (j *Journal) Append(record []byte) (Place, error) {
-	j.frame = appendFrame(j.frame[:0], frameRecord, record)
+// Append stores one record, given in parts that follow each other. When it returns nil, the
+// record survives the end of the process. When it returns an error, the record is not part of the
+// journal.
+func (j *Journal) Append(parts ...[]byte) (Place, error) {
+	j.frame = appendFrame(j.frame[:0], frameRecord, parts...)
 	if _, err := j.file.WriteAt(j.frame, j.size); err != nil {
 		// The next record overwrites what was written of this one. Cutting it off as well
 		// spares a restart in between from finding it.
@@ -153,31 +165,40 @@ func (j *Journal) Append(record []byte) (Place, error) {
 	}
 	j.size += int64(len(j.frame))
 	j.unsynced.Store(true)
-	return j.keep(record), nil
+	return j.keep(j.frame[frameHead:]), nil
 }
 
 // keep adds a stored record to the part that is ready to be shipped.
 func (j *Journal) keep(record []byte) Place {
+	if j.pending == nil {
+		j.pending = make([]byte, 0, max(blockSize+blockSize/4, recordHead+len(record)))
+	}
 	j.pending = appendRecord(j.pending, record)
 	at := Place{
-		block:  int32(len(j.blocks)),
+		block:  int32(len(j.blocks) + len(j.packing)),
 		offset: int32(len(j.pending) - len(record)), length: int32(len(record)),
 	}
 	if len(j.pending) >= blockSize {
-		j.blocks = append(j.blocks, compress(j.pending))
-		j.pending = j.pending[:0]
+		j.seal()
 	}
 	return at
 }
 
-// Blocks returns the whole journal. The result stays valid and unchanged while the journal
-// grows.
-func (j *Journal) Blocks() []Block {
-	all := j.blocks[:len(j.blocks):len(j.blocks)]
-	if len(j.pending) > 0 {
-		all = append(all, compress(j.pending))
+// Blocks returns a function that gives the whole journal as it is now. Blocks is quick; what it
+// returns may have to compress, and can run at any time, also while the journal grows.
+func (j *Journal) Blocks() (all func() []Block) {
+	blocks := j.blocks[:len(j.blocks):len(j.blocks)]
+	waiting, pending := slices.Clone(j.packing), j.pending
+	return func() []Block {
+		all := blocks
+		for _, p := range waiting {
+			all = append(all, p.wait())
+		}
+		if len(pending) > 0 {
+			all = append(all, compress(pending))
+		}
+		return all
 	}
-	return all
 }
 
 // Close syncs and closes the file.
@@ -303,12 +324,22 @@ func (j *Journal) cutTail(reason error) error {
 	return j.file.Truncate(j.size)
 }
 
-func appendFrame(to []byte, kind byte, payload []byte) []byte {
-	start := len(to)
+// appendFrame adds a frame whose payload is the parts, one after the other.
+func appendFrame(to []byte, kind byte, parts ...[]byte) []byte {
+	start, length := len(to), 0
+	for _, p := range parts {
+		length += len(p)
+	}
+	to = slices.Grow(to, frameHead+length)
 	to = append(to, kind)
-	to = binary.LittleEndian.AppendUint32(to, uint32(len(payload)))
-	to = binary.LittleEndian.AppendUint32(to, frameSum(to[start:start+5], payload))
-	return append(to, payload...)
+	to = binary.LittleEndian.AppendUint32(to, uint32(length))
+	to = append(to, 0, 0, 0, 0) // the checksum, once the payload is there
+	for _, p := range parts {
+		to = append(to, p...)
+	}
+	frame := to[start:]
+	binary.LittleEndian.PutUint32(frame[5:], frameSum(frame[:5], frame[frameHead:]))
+	return to
 }
 
 func frameSum(head, payload []byte) uint32 {

@@ -35,31 +35,39 @@ type draft struct {
 	in       *planner.Input
 	upgrades []planner.Upgrade
 	slots    int // that the upgrades take
-	planned  map[[2]int]bool
-	shared   map[[2]int]bool // package and release: the targets that other upgrades may join
-	newest   [][]int
+
+	// A plan can hold thousands of upgrades and waiting requests pay for each, so these are
+	// slices and not maps.
+	planned []bool   // by deployment and package, see pair
+	targets [][]bool // by package and release: the ones that other upgrades may join; nil for none
 }
 
 func newDraft(in *planner.Input, size int) *draft {
 	return &draft{
 		in: in, upgrades: make([]planner.Upgrade, 0, size),
-		planned: make(map[[2]int]bool, size), shared: map[[2]int]bool{},
-		newest: newestClosing(in.Packages),
+		planned: make([]bool, len(in.Deployments)*len(in.Packages)),
+		targets: make([][]bool, len(in.Packages)),
 	}
 }
 
+// pair is the place in planned of a package on a deployment.
+func (d *draft) pair(deployment, pkg int) int { return deployment*len(d.in.Packages) + pkg }
+
 func (d *draft) add(u planner.Upgrade) {
 	d.slots += d.cost(u)
-	d.planned[[2]int{u.Deployment, u.Package}] = true
-	if d.in.Packages[u.Package].Shared {
-		d.shared[[2]int{u.Package, u.Release}] = true
+	d.planned[d.pair(u.Deployment, u.Package)] = true
+	if p := &d.in.Packages[u.Package]; p.Shared {
+		if d.targets[u.Package] == nil {
+			d.targets[u.Package] = make([]bool, len(p.Releases))
+		}
+		d.targets[u.Package][u.Release] = true
 	}
 	d.upgrades = append(d.upgrades, u)
 }
 
 // cost is how many more slots the plan takes with the upgrade.
 func (d *draft) cost(u planner.Upgrade) int {
-	if d.shared[[2]int{u.Package, u.Release}] {
+	if t := d.targets[u.Package]; t != nil && t[u.Release] {
 		return 0
 	}
 	return 1
@@ -84,7 +92,7 @@ func (d *draft) unlawful(u planner.Upgrade) string {
 		return "not a released version"
 	case d.in.Packages[u.Package].Releases[u.Release].Yanked:
 		return "the release is yanked"
-	case d.planned[[2]int{u.Deployment, u.Package}]:
+	case d.planned[d.pair(u.Deployment, u.Package)]:
 		return "a second upgrade of the same package on the same deployment"
 	case d.slots+d.cost(u) > d.in.Slots:
 		return "more than the plan's slots"
@@ -116,6 +124,7 @@ func (d *draft) wastesSlots() bool {
 // eachClosable calls visit with every open exposure that an upgrade could still close, until
 // visit returns false. Whether a slot is left for it is not considered.
 func (d *draft) eachClosable(visit func(deployment int, r *planner.Running, o *planner.Open) bool) {
+	newest := newestClosing(d.in.Packages)
 	for i := range d.in.Deployments {
 		deployment := &d.in.Deployments[i]
 		if !mayUpgrade(deployment, d.in.Day) {
@@ -123,12 +132,12 @@ func (d *draft) eachClosable(visit func(deployment int, r *planner.Running, o *p
 		}
 		for j := range deployment.Running {
 			r := &deployment.Running[j]
-			if d.planned[[2]int{i, r.Package}] {
+			if d.planned[d.pair(i, r.Package)] {
 				continue
 			}
 			for k := range r.Open {
 				o := &r.Open[k]
-				if d.newest[r.Package][o.Advisory] > r.Release && !visit(i, r, o) {
+				if newest[r.Package][o.Advisory] > r.Release && !visit(i, r, o) {
 					return
 				}
 			}
@@ -161,7 +170,7 @@ func (d *draft) fill() {
 			break
 		}
 		pkg := c.running.Package
-		if d.planned[[2]int{c.deployment, pkg}] {
+		if d.planned[d.pair(c.deployment, pkg)] {
 			continue
 		}
 		release := c.running.Release + 1

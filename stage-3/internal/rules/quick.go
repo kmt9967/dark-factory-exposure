@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"cmp"
 	"encoding/binary"
 	"math"
 	"slices"
@@ -56,16 +57,23 @@ func (d *Draft) wantedByWeight() []wanted {
 			}
 		}
 	}
-	slices.SortStableFunc(all, func(a, b wanted) int {
-		switch {
-		case a.order < b.order:
-			return -1
-		case a.order > b.order:
-			return 1
-		}
-		return 0
+	// Sorted by small keys without pointers, which is several times cheaper than sorting all.
+	type key struct {
+		order uint64
+		at    int32
+	}
+	keys := make([]key, len(all))
+	for i := range all {
+		keys[i] = key{all[i].order, int32(i)}
+	}
+	slices.SortFunc(keys, func(a, b key) int {
+		return cmp.Or(cmp.Compare(a.order, b.order), cmp.Compare(a.at, b.at))
 	})
-	return all
+	sorted := make([]wanted, len(all))
+	for i, k := range keys {
+		sorted[i] = all[k.at]
+	}
+	return sorted
 }
 
 // fill adds to the plan until the slots are taken or no set closes another exposure.

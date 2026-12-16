@@ -33,7 +33,7 @@ func web(t *testing.T) *service {
 func TestUpgradesThatOnlyWorkTogether(t *testing.T) {
 	s := web(t)
 	same(t, s.get(200, "", "/exposures", "team1"),
-		`{"exposures":[{"deployment_id":"d1","advisory_id":"Z1","ecosystem":"plain","package":"libz","version":"1.0.0","via":["api","worker"],"opened_day":0,"fix_by":7,"exploited":false,"overdue":false}],"has_more":false}`)
+		`{"exposures":[{"deployment_id":"d1","advisory_id":"Z1","ecosystem":"plain","package":"libz","version":"1.0.0","via":["api","worker"],"opened_day":0,"fix_by":7,"exploited":false,"overdue":false,"accepted_until":null}],"has_more":false}`)
 	same(t, s.post(201, "", "/plans", "ops", `{"day":0,"slots":2}`),
 		`{"plan":{"day":0,"slots":2,"upgrades":[]}}`)
 	same(t, s.post(201, "", "/plans", "ops", `{"day":7,"slots":3}`),
@@ -65,7 +65,7 @@ func TestReadsOfAnEarlierDay(t *testing.T) {
 	same(t, s.get(200, "", "/summary?as_of=2", "ops"),
 		`{"day":2,"open_exposures":2,"overdue":0,"exploited_open":0,"risk":600}`)
 	same(t, s.get(200, "", "/exposures?as_of=0&limit=1", "team1"),
-		`{"exposures":[{"deployment_id":"d1","advisory_id":"A1","ecosystem":"plain","package":"libz","version":"1.0.0","via":["libz"],"opened_day":0,"fix_by":30,"exploited":false,"overdue":false}],"has_more":false}`)
+		`{"exposures":[{"deployment_id":"d1","advisory_id":"A1","ecosystem":"plain","package":"libz","version":"1.0.0","via":["libz"],"opened_day":0,"fix_by":30,"exploited":false,"overdue":false,"accepted_until":null}],"has_more":false}`)
 	same(t, s.get(200, "", "/deployments/d1?as_of=0", "team1"),
 		`{"deployment":{"deployment_id":"d1","team_id":"t1","criticality":3,"windows":[0],"packages":[{"ecosystem":"plain","package":"libz","version":"1.0.0"}],"last_scan_day":0}}`)
 	for _, path := range []string{"/summary", "/exposures", "/deployments/d1"} {

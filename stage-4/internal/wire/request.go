@@ -17,6 +17,9 @@ const (
 	OpPlan
 	OpYank
 	OpFreeze
+	OpAmend
+	OpWithdraw
+	OpAccept
 )
 
 // Request is one of those POSTs as the surface received it. Token, caller, path id and
@@ -65,9 +68,39 @@ type Advisory struct {
 	Day        int64             `json:"day"`
 }
 
-// Exploited is the body of POST /advisories/{id}/exploited.
+// Exploited is the body of POST /advisories/{id}/exploited. Since is the day from which the
+// advisory is exploited when that is not Day: 0 <= Since <= Day, nil when the body has none.
 type Exploited struct {
+	Day   int64  `json:"day"`
+	Since *int64 `json:"since,omitempty"`
+}
+
+// Amendment is the body of POST /advisories/{id}/amendments. At least one of Ranges and
+// Severity is present; a nil one is absent.
+type Amendment struct {
+	Day      int64       `json:"day"`
+	Ranges   []RangeText `json:"ranges,omitempty"`
+	Severity *int        `json:"severity,omitempty"`
+}
+
+// RangeText is a range as written, a nil bound for null. How a version is written depends on
+// the advisory's ecosystem, which the body does not say; ParseRanges judges it.
+type RangeText struct {
+	Introduced *string `json:"introduced"`
+	Fixed      *string `json:"fixed"`
+}
+
+// Withdrawal is the body of POST /advisories/{id}/withdrawal.
+type Withdrawal struct {
 	Day int64 `json:"day"`
+}
+
+// Acceptance is the body of POST /acceptances: Day <= Until.
+type Acceptance struct {
+	DeploymentID string `json:"deployment_id"`
+	AdvisoryID   string `json:"advisory_id"`
+	Until        int64  `json:"until"`
+	Day          int64  `json:"day"`
 }
 
 // PackageVersion is one entry of a scan.
@@ -145,15 +178,20 @@ type Fleet struct {
 	OpsToken     string       `json:"ops_token"`
 }
 
-// ExposureQuery is the query of GET /exposures. Problem says why limit, after, ecosystem or
-// as_of is badly written; it is reported only once the deployment id has been judged. Whether
-// the day of as_of is in reach is for the core to judge.
+// Moment is the past a read asks about. AsOf is the day, nil for the present. Known, when
+// given, is the day whose knowledge of AsOf is wanted; it never comes without AsOf and is not
+// below it.
+type Moment struct{ AsOf, Known *int64 }
+
+// ExposureQuery is the query of GET /exposures. Problem says why limit, after, ecosystem,
+// as_of or known is badly written; it is reported only once the deployment id has been judged.
+// Whether the days are in reach is for the core to judge.
 type ExposureQuery struct {
 	DeploymentID    string            // "" for every deployment the caller may see
 	Ecosystem       version.Ecosystem // "" for every ecosystem
 	Limit           int               // 1 to 500
 	AfterDeployment string            // "" when there is no after
 	AfterAdvisory   string
-	AsOf            *int64 // nil for the present
-	Problem         string
+	Moment
+	Problem string
 }

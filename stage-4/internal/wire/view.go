@@ -83,6 +83,8 @@ type AdvisoryView struct {
 	Likelihood   int               `json:"likelihood"`
 	PublishedDay int64             `json:"published_day"`
 	ExploitedDay *int64            `json:"exploited_day"`
+	AmendedDay   *int64            `json:"amended_day"` // the day of the last amendment
+	WithdrawnDay *int64            `json:"withdrawn_day"`
 }
 
 // AdvisoryBody answers the advisory endpoints.
@@ -156,6 +158,8 @@ type ExposureView struct {
 	FixBy        int64             `json:"fix_by"`
 	Exploited    bool              `json:"exploited"`
 	Overdue      bool              `json:"overdue"`
+	// AcceptedUntil is the last day of the acceptances covering the day read, nil when none does.
+	AcceptedUntil *int64 `json:"accepted_until"`
 }
 
 // ExposuresBody answers GET /exposures.
@@ -197,6 +201,19 @@ type FreezeView struct {
 // FreezeBody answers POST /freezes.
 type FreezeBody struct {
 	Freeze FreezeView `json:"freeze"`
+}
+
+// AcceptanceView is one acceptance of a deployment's exposure to an advisory.
+type AcceptanceView struct {
+	DeploymentID string `json:"deployment_id"`
+	AdvisoryID   string `json:"advisory_id"`
+	From         int64  `json:"from"`
+	Until        int64  `json:"until"`
+}
+
+// AcceptanceBody answers POST /acceptances.
+type AcceptanceBody struct {
+	Acceptance AcceptanceView `json:"acceptance"`
 }
 
 // The error codes of the specification, plus the two the server needs of its own.

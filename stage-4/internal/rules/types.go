@@ -14,13 +14,21 @@ type Input struct {
 	// slots, and how many plans there were.
 	PastSlots   [7]int64
 	PastPlans   [7]int
-	Quick       bool // other requests are waiting: use the cheap path
+	Recent      []DayPlan // the plans of the last 14 days, oldest first, with this Input's indexes
+	ScanLags    [15]int   // accepted scans by how many days they came after the day they are of
+	Quick       bool      // other requests are waiting: use the cheap path
 	Packages    []Package
 	Deployments []Deployment // in deployment_id order
 
 	Memory *Memory // what earlier plans found out, or nil; only one plan at a time touches it
 
 	proven *proof // the plan Quick made of this Input, until Settle has seen it
+}
+
+// DayPlan is the upgrades the plan of one day asked for.
+type DayPlan struct {
+	Day      int64
+	Upgrades []Upgrade
 }
 
 // Package is one package with its releases, oldest version first, and its advisories.
@@ -57,11 +65,13 @@ type Advisory struct {
 	Severity, Likelihood int
 	Published, Exploited int64  // Exploited is -1 when not flagged
 	Inside               []bool // Inside[i]: Releases[i] lies in one of its ranges
+	Withdrawn            bool   // taken back: it exposes nothing
 }
 
 // Deployment is one deployment as its latest scan and changes left it.
 type Deployment struct {
 	ID          string
+	Team        int // equal numbers are one team
 	Criticality int
 	Windows     [7]bool
 	Frozen      []Span // the freezes that are not over, also those still to begin
@@ -79,6 +89,9 @@ type Running struct {
 type Open struct {
 	Advisory      int
 	Opened, FixBy int64
+	// AcceptedUntil is the last day of its acceptances, -1 when it has none. The exposure is
+	// accepted on a day d when d <= AcceptedUntil.
+	AcceptedUntil int64
 }
 
 // Upgrade is one entry of a plan: indexes into Deployments, Packages and the package's Releases.

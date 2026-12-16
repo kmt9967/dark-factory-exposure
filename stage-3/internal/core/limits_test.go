@@ -402,13 +402,10 @@ func burstOfPlans(c *clock, g *rig, day int) {
 	})
 }
 
-// samePackagesForAll gives the longest plans: every deployment runs the same 30 packages, so one
-// slot serves many deployments, and 1,000 slots can move nearly everything that runs.
-func samePackagesForAll(t *testing.T) {
-	c := &clock{t: t}
+// samePackagesRig builds the state of samePackagesForAll.
+func samePackagesRig(t testing.TB) *rig {
 	g := &rig{t: t, dir: t.TempDir()}
 	g.open()
-	defer func() { g.s.Close() }()
 	g.reset(fullFleet())
 	two := []version.Ecosystem{version.Wren, version.Crane} // so that each has 10 others to require
 	ecosystem := func(p int) version.Ecosystem { return two[p%len(two)] }
@@ -433,6 +430,15 @@ func samePackagesForAll(t *testing.T) {
 		g.adviseIn(string(ecosystem(p)), fmt.Sprintf("ADV-%04d", i), longName(p),
 			fmt.Sprintf(`{"introduced":null,"fixed":%q}`, longVersion(ecosystem(p), 50+(i*13)%50, false)), i%101, 0)
 	}
+	return g
+}
+
+// samePackagesForAll gives the longest plans: every deployment runs the same 30 packages, so one
+// slot serves many deployments, and 1,000 slots can move nearly everything that runs.
+func samePackagesForAll(t *testing.T) {
+	c := &clock{t: t}
+	g := samePackagesRig(t)
+	defer func() { g.s.Close() }()
 	t.Logf("state: %s; memory: %s", g.s.Summary(opsToken, nil, "").Body, memory())
 	for day := 1; day <= 10; day++ {
 		c.partsOfAPlan(g, int64(day))

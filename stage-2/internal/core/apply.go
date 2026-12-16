@@ -3,8 +3,11 @@ package core
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
+
+	"exposure/internal/version"
 )
 
 // apply makes a record part of the state. It is the only way the state changes, for a request
@@ -55,8 +58,14 @@ func (s *state) applyEvent(e *event) error {
 		s.pastPlans[weekday(e.Plan.Day)]++
 		s.pastSlots[weekday(e.Plan.Day)] += int64(e.Plan.Slots)
 		return nil
+	case e.Yank != nil:
+		s.day = e.Yank.Day
+		return s.applyYank(e.Yank)
+	case e.Freeze != nil:
+		s.day = e.Freeze.Day
+		return s.applyFreeze(e.Freeze)
 	default:
-		return fmt.Errorf("an event of no known kind")
+		return errors.New("an event of no known kind")
 	}
 }
 
@@ -99,25 +108,42 @@ func (s *state) grant(g *tokenGrant) error {
 }
 
 // touch returns the package, new or known, and marks the planner's view of it as out of date.
-func (s *state) touch(name string) *pkg {
-	p := s.packages[name]
-	if p == nil {
-		p = &pkg{name: name, index: len(s.packageList)}
-		s.packages[name] = p
-		s.packageList = append(s.packageList, p)
+func (s *state) touch(name pkgName) *pkg {
+	at, known := s.findPackage(name)
+	if !known {
+		s.packages = slices.Insert(s.packages, at, &pkg{pkgName: name})
+		for i := at; i < len(s.packages); i++ {
+			s.packages[i].index = i
+		}
 	}
+	p := s.packages[at]
 	p.forPlanner = nil
 	return p
 }
 
 func (s *state) applyRelease(e *releaseEvent) error {
-	p := s.touch(e.Package)
-	at, released := p.findRelease(e.Version)
-	if released {
-		return fmt.Errorf("%s %s is released twice", e.Package, e.Version)
+	name, err := e.name()
+	if err != nil {
+		return err
 	}
-	p.releases = slices.Insert(p.releases, at, release{e.Version, e.Day, len(s.released)})
-	s.released = append(s.released, running{p, e.Version})
+	v, err := version.Parse(name.ecosystem, e.Version)
+	if err != nil {
+		return fmt.Errorf("release of %s: %w", name, err)
+	}
+	p := s.touch(name)
+	at, released := p.findRelease(v)
+	if released {
+		return fmt.Errorf("%s %s is released twice", name, v)
+	}
+	r := &release{pkg: p, version: v, number: len(s.released), day: e.Day}
+	p.releases = slices.Insert(p.releases, at, r)
+	for i := at; i < len(p.releases); i++ {
+		p.releases[i].index = i
+	}
+	for _, a := range p.advisories {
+		a.makeRoom(r)
+	}
+	s.released = append(s.released, r)
 	return nil
 }
 
@@ -125,10 +151,21 @@ func (s *state) applyAdvisory(e *advisoryEvent) error {
 	if s.advisories[e.ID] != nil {
 		return fmt.Errorf("advisory %q is published twice", e.ID)
 	}
-	p := s.touch(e.Package)
+	name, err := e.name()
+	if err != nil {
+		return err
+	}
+	ranges, err := parseRanges(name.ecosystem, e.Ranges)
+	if err != nil {
+		return fmt.Errorf("advisory %q: %w", e.ID, err)
+	}
+	p := s.touch(name)
 	a := &advisory{
-		id: e.ID, pkg: p, ranges: e.Ranges, severity: e.Severity, likelihood: e.Likelihood,
+		id: e.ID, pkg: p, ranges: ranges, severity: e.Severity, likelihood: e.Likelihood,
 		published: e.Day,
+	}
+	for _, r := range ranges {
+		a.stretches = append(a.stretches, p.stretchOf(r))
 	}
 	at, _ := p.findAdvisory(a.id)
 	p.advisories = slices.Insert(p.advisories, at, a)
@@ -157,17 +194,50 @@ func (s *state) applyScan(e *scanEvent) error {
 	if d == nil {
 		return fmt.Errorf("unknown deployment %q", e.Deployment)
 	}
+	if len(e.Written) != 0 && len(e.Written) != len(e.Releases) {
+		return fmt.Errorf("a scan of %d packages with %d texts", len(e.Releases), len(e.Written))
+	}
 	runs := make([]running, len(e.Releases))
 	for i, number := range e.Releases {
-		if number < 0 || number >= len(s.released) {
-			return fmt.Errorf("unknown release %d", number)
+		r, err := s.releaseNumber(number)
+		if err != nil {
+			return err
 		}
-		runs[i] = s.released[number]
-		if i > 0 && runs[i-1].pkg.name >= runs[i].pkg.name {
-			return fmt.Errorf("the packages of a scan are not in order")
+		runs[i] = running{r, r.version.String()}
+		if len(e.Written) > 0 && e.Written[i] != "" {
+			runs[i].version = e.Written[i]
+		}
+		if i > 0 && runs[i-1].release.pkg.index >= r.pkg.index {
+			return errors.New("the packages of a scan are not in order")
 		}
 	}
 	d.rescan(runs, e.Day)
+	return nil
+}
+
+func (s *state) releaseNumber(number int) (*release, error) {
+	if number < 0 || number >= len(s.released) {
+		return nil, fmt.Errorf("unknown release %d", number)
+	}
+	return s.released[number], nil
+}
+
+func (s *state) applyYank(e *yankEvent) error {
+	r, err := s.releaseNumber(e.Release)
+	if err != nil {
+		return err
+	}
+	r.yanked = true
+	r.pkg.forPlanner = nil
+	return nil
+}
+
+func (s *state) applyFreeze(e *freezeEvent) error {
+	d := s.deployment(e.Deployment)
+	if d == nil {
+		return fmt.Errorf("unknown deployment %q", e.Deployment)
+	}
+	d.freezes = append(d.freezes, span{e.From, e.Until})
 	return nil
 }
 

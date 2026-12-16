@@ -38,7 +38,7 @@ func TestPlanNamesWhatThePlannerChose(t *testing.T) {
 		}
 		return []planner.Upgrade{{Deployment: 2, Package: 0, Release: 2}} // d3, libz 1.2.0
 	})
-	want := []wire.UpgradeView{{DeploymentID: "d3", Package: "libz", Version: "1.2.0"}}
+	want := []wire.UpgradeView{{DeploymentID: "d3", Ecosystem: "plain", Package: "libz", Version: "1.2.0"}}
 	if got := g.planned(`{"day":1,"slots":5}`); !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}

@@ -39,3 +39,9 @@ func weight(criticality, severity int, exploited, overdue bool) int64 {
 
 // weekday is the number a window has for a day (§3).
 func weekday(day int64) int { return int(day % 7) }
+
+// span is a range of days, both ends included.
+type span struct{ from, until int64 }
+
+// includes tells whether the day lies in the span.
+func (s span) includes(day int64) bool { return s.from <= day && day <= s.until }

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 
@@ -41,12 +42,13 @@ func TestChecksAreMadeInOrder(t *testing.T) {
 // §5: who may do what.
 func TestCallersMayDoOnlyTheirOwn(t *testing.T) {
 	g := newRig(t)
-	may := map[string]string{"releases": feedToken, "advisories": feedToken, "exploited": feedToken,
-		"scans": scannerToken, "changes": opsToken, "tokens": opsToken, "plans": opsToken}
+	may := map[string][]string{"releases": {feedToken}, "advisories": {feedToken}, "exploited": {feedToken},
+		"yanks": {feedToken}, "scans": {scannerToken}, "changes": {opsToken}, "tokens": {opsToken},
+		"plans": {opsToken}, "freezes": {opsToken, team1}}
 	tokens := []string{feedToken, scannerToken, opsToken, team1}
-	for what, owner := range may {
+	for what, owners := range may {
 		for _, token := range tokens {
-			if got := g.post(token, what, "x", `{}`).Status; (got == 403) == (token == owner) {
+			if got := g.post(token, what, "x", `{}`).Status; (got == 403) == slices.Contains(owners, token) {
 				t.Errorf("%s calling %s: %d", token, what, got)
 			}
 		}
@@ -90,10 +92,10 @@ func TestOnlyAcceptedRequestsMoveTheDay(t *testing.T) {
 func TestAnswersHaveTheSpecifiedForm(t *testing.T) {
 	g := newRig(t)
 	g.body(g.post(feedToken, "releases", "", release100), 201,
-		`{"release":{"package":"libz","version":"1.0.0","day":5}}`)
+		`{"release":{"ecosystem":"plain","package":"libz","version":"1.0.0","day":5}}`)
 	g.body(g.s.Deployment(team2, "d2"), 200, `{"deployment":{"deployment_id":"d2","team_id":"t2",`+
 		`"criticality":5,"windows":[3,0],"packages":[],"last_scan_day":null}}`)
-	advisory := `{"advisory":{"advisory_id":"A1","package":"later","ranges":[{"introduced":null,"fixed":"1.2.0"}],` +
+	advisory := `{"advisory":{"advisory_id":"A1","ecosystem":"plain","package":"later","ranges":[{"introduced":null,"fixed":"1.2.0"}],` +
 		`"severity":75,"likelihood":120,"published_day":6,"exploited_day":%s}}`
 	g.body(g.post(feedToken, "advisories", "", `{"advisory_id":"A1","package":"later",
 		"ranges":[{"introduced":null,"fixed":"1.2.0"}],"severity":75,"likelihood":120,"day":6}`),
@@ -102,7 +104,7 @@ func TestAnswersHaveTheSpecifiedForm(t *testing.T) {
 	g.body(g.s.Advisory(opsToken, "A1"), 200, fmt.Sprintf(advisory, "9"))
 	g.release("aaa", 9, "2.0.0")
 	scanned := `{"deployment":{"deployment_id":"d1","team_id":"t1","criticality":%d,"windows":%s,"packages":` +
-		`[{"package":"aaa","version":"2.0.0"},{"package":"libz","version":"1.0.0"}],"last_scan_day":10}}`
+		`[{"ecosystem":"plain","package":"aaa","version":"2.0.0"},{"ecosystem":"plain","package":"libz","version":"1.0.0"}],"last_scan_day":10}}`
 	g.body(g.post(scannerToken, "scans", "d1", `{"day":10,"packages":[{"package":"libz","version":"1.0.0"},
 		{"package":"aaa","version":"2.0.0"}]}`), 200, fmt.Sprintf(scanned, 3, "[0]"))
 	g.body(g.post(opsToken, "changes", "d1", `{"day":11,"criticality":4}`), 200, fmt.Sprintf(scanned, 4, "[0]"))

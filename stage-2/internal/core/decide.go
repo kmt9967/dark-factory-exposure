@@ -3,7 +3,6 @@ package core
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"exposure/internal/planner"
 	"exposure/internal/wire"
@@ -38,27 +37,31 @@ func (s *state) decide(r *wire.Request, plan propose) ruling {
 		}
 		return ruling{answer: wire.Response{Status: first.status, Body: first.body}, caller: who}
 	}
-	change, answer, no := s.carryOut(r, plan)
+	change, answer, no := s.carryOut(who, r, plan)
 	if no != nil {
 		return ruling{answer: no.response(), caller: who, remember: true}
 	}
 	return ruling{answer: answer, caller: who, change: change, remember: true}
 }
 
-// allowed is who may make each call (§5).
-var allowed = map[wire.Op]caller{
-	wire.OpRelease:   feed,
-	wire.OpAdvisory:  feed,
-	wire.OpExploited: feed,
-	wire.OpScan:      scanner,
-	wire.OpChange:    ops,
-	wire.OpToken:     ops,
-	wire.OpPlan:      ops,
+// may tells who may make each call (§5).
+func (c caller) may(op wire.Op) bool {
+	switch op {
+	case wire.OpRelease, wire.OpAdvisory, wire.OpExploited, wire.OpYank:
+		return c == feed
+	case wire.OpScan:
+		return c == scanner
+	case wire.OpFreeze:
+		_, isTeam := c.team()
+		return isTeam || c == ops
+	default: // changes, tokens and plans
+		return c == ops
+	}
 }
 
 // admit makes the checks that come before a repeated key is recognised.
 func (s *state) admit(who caller, r *wire.Request) *refusal {
-	if allowed[r.Op] != who {
+	if !who.may(r.Op) {
 		return forbidden(who)
 	}
 	switch r.Op {
@@ -78,7 +81,7 @@ func (s *state) admit(who caller, r *wire.Request) *refusal {
 }
 
 // carryOut decides an admitted request that is not a repeat.
-func (s *state) carryOut(r *wire.Request, plan propose) (*event, wire.Response, *refusal) {
+func (s *state) carryOut(who caller, r *wire.Request, plan propose) (*event, wire.Response, *refusal) {
 	switch body := r.Body.(type) {
 	case wire.Release:
 		return s.publishRelease(body)
@@ -94,6 +97,10 @@ func (s *state) carryOut(r *wire.Request, plan propose) (*event, wire.Response, 
 		return s.giveToken(body)
 	case wire.Plan:
 		return s.makePlan(body, plan)
+	case wire.Yank:
+		return s.yankRelease(body)
+	case wire.Freeze:
+		return s.freezeDeployment(who, body)
 	default: // only a mistake in the server can get here
 		return nil, wire.Response{}, refuse(500, wire.CodeInternal,
 			fmt.Sprintf("a body of type %T", r.Body))
@@ -112,14 +119,16 @@ func (s *state) publishRelease(b wire.Release) (*event, wire.Response, *refusal)
 	if no := s.onTime(b.Day); no != nil {
 		return nil, wire.Response{}, no
 	}
-	if p := s.packages[b.Package]; p != nil {
-		if _, released := p.findRelease(b.Version); released {
-			return nil, wire.Response{}, alreadyReleased(b.Package, b.Version)
-		}
+	name := pkgName{b.Ecosystem, b.Package}
+	if r := s.release(name, b.Version); r != nil {
+		return nil, wire.Response{}, alreadyReleased(r)
 	}
-	change := &event{Release: &releaseEvent{Package: b.Package, Version: b.Version, Day: b.Day}}
+	version := b.Version.String()
+	change := &event{Release: &releaseEvent{
+		packageRef: refTo(name), Version: version, Day: b.Day,
+	}}
 	return change, wire.JSON(201, wire.ReleaseBody{Release: wire.ReleaseView{
-		Package: b.Package, Version: b.Version.String(), Day: b.Day,
+		Ecosystem: b.Ecosystem, Package: b.Package, Version: version, Day: b.Day,
 	}}), nil
 }
 
@@ -130,11 +139,12 @@ func (s *state) publishAdvisory(b wire.Advisory) (*event, wire.Response, *refusa
 	if s.advisories[b.ID] != nil {
 		return nil, wire.Response{}, alreadyExists(b.ID)
 	}
+	name := pkgName{b.Ecosystem, b.Package}
 	change := &event{Advisory: &advisoryEvent{
-		ID: b.ID, Package: b.Package, Ranges: b.Ranges, Severity: b.Severity,
+		ID: b.ID, packageRef: refTo(name), Ranges: storedRanges(b.Ranges), Severity: b.Severity,
 		Likelihood: b.Likelihood, Day: b.Day,
 	}}
-	return change, wire.JSON(201, wire.AdvisoryBody{Advisory: advisoryView(b.ID, b.Package,
+	return change, wire.JSON(201, wire.AdvisoryBody{Advisory: advisoryView(b.ID, name,
 		b.Ranges, b.Severity, b.Likelihood, b.Day, nil)}), nil
 }
 
@@ -158,28 +168,32 @@ func (s *state) recordScan(id string, b wire.Scan) (*event, wire.Response, *refu
 	}
 	packages := slices.Clone(b.Packages)
 	slices.SortFunc(packages, func(a, b wire.PackageVersion) int {
-		return strings.Compare(a.Package, b.Package)
+		return pkgName{a.Ecosystem, a.Package}.compare(pkgName{b.Ecosystem, b.Package})
 	})
-	releases := make([]int, len(packages))
+	scan := &scanEvent{Deployment: id, Day: b.Day, Releases: make([]int, len(packages))}
 	views := make([]wire.RunningView, len(packages))
 	for i, entry := range packages {
-		p := s.packages[entry.Package]
-		if p == nil {
-			return nil, wire.Response{}, unknownRelease(entry.Package, entry.Version)
+		name, written := pkgName{entry.Ecosystem, entry.Package}, entry.Version.String()
+		r := s.release(name, entry.Version)
+		if r == nil {
+			return nil, wire.Response{}, unknownRelease(name, entry.Version)
 		}
-		at, released := p.findRelease(entry.Version)
-		if !released {
-			return nil, wire.Response{}, unknownRelease(entry.Package, entry.Version)
+		scan.Releases[i] = r.number
+		if written != r.version.String() {
+			if scan.Written == nil {
+				scan.Written = make([]string, len(packages))
+			}
+			scan.Written[i] = written
 		}
-		releases[i] = p.releases[at].number
-		views[i] = wire.RunningView{Package: entry.Package, Version: entry.Version.String()}
+		views[i] = wire.RunningView{
+			Ecosystem: entry.Ecosystem, Package: entry.Package, Version: written,
+		}
 	}
 
 	view := s.deployment(id).view()
 	view.LastScanDay = &b.Day
 	view.Packages = views
-	return &event{Scan: &scanEvent{Deployment: id, Day: b.Day, Releases: releases}},
-		wire.JSON(200, wire.DeploymentBody{Deployment: view}), nil
+	return &event{Scan: scan}, wire.JSON(200, wire.DeploymentBody{Deployment: view}), nil
 }
 
 func (s *state) changeDeployment(id string, b wire.Change) (*event, wire.Response, *refusal) {
@@ -231,11 +245,46 @@ func (s *state) makePlan(b wire.Plan, plan propose) (*event, wire.Response, *ref
 	views := make([]wire.UpgradeView, len(upgrades))
 	for i, u := range upgrades {
 		views[i] = wire.UpgradeView{
-			DeploymentID: u.Deployment, Package: u.Package, Version: u.Version.String(),
+			DeploymentID: u.Deployment, Ecosystem: u.Ecosystem, Package: u.Package,
+			Version: u.Version,
 		}
 	}
 	return &event{Plan: &planEvent{Day: b.Day, Slots: b.Slots, Upgrades: upgrades}},
 		wire.JSON(201, wire.PlanBody{Plan: wire.PlanView{
 			Day: b.Day, Slots: b.Slots, Upgrades: views,
+		}}), nil
+}
+
+func (s *state) yankRelease(b wire.Yank) (*event, wire.Response, *refusal) {
+	if no := s.onTime(b.Day); no != nil {
+		return nil, wire.Response{}, no
+	}
+	name := pkgName{b.Ecosystem, b.Package}
+	r := s.release(name, b.Version)
+	if r == nil {
+		return nil, wire.Response{}, unknownRelease(name, b.Version)
+	}
+	if r.yanked {
+		return nil, wire.Response{}, alreadyYanked(r)
+	}
+	return &event{Yank: &yankEvent{Release: r.number, Day: b.Day}},
+		wire.JSON(200, wire.YankBody{Yank: wire.YankView{
+			Ecosystem: b.Ecosystem, Package: b.Package, Version: r.version.String(), Day: b.Day,
+		}}), nil
+}
+
+// freezeDeployment judges the deployment after the day, because its id stands in the body and
+// not in the path.
+func (s *state) freezeDeployment(who caller, b wire.Freeze) (*event, wire.Response, *refusal) {
+	if no := s.onTime(b.Day); no != nil {
+		return nil, wire.Response{}, no
+	}
+	if s.visibleDeployment(who, b.DeploymentID) == nil {
+		return nil, wire.Response{}, unknownDeployment(b.DeploymentID)
+	}
+	return &event{Freeze: &freezeEvent{
+			Deployment: b.DeploymentID, From: b.From, Until: b.Until, Day: b.Day,
+		}}, wire.JSON(201, wire.FreezeBody{Freeze: wire.FreezeView{
+			DeploymentID: b.DeploymentID, From: b.From, Until: b.Until, Day: b.Day,
 		}}), nil
 }

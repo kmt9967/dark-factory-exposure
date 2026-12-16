@@ -9,12 +9,12 @@ import (
 // because opening days cannot be told from the present alone.
 
 // rescan replaces what the deployment runs and opens and closes its exposures. An exposure that
-// still holds keeps its days, also when the version changed.
+// still holds keeps its days, also when the version or only its text changed.
 func (d *deployment) rescan(runs []running, day int64) {
 	var next []exposure
 	for slot, r := range runs {
-		for _, a := range r.pkg.advisories {
-			if a.covers(r.version) {
+		for _, a := range r.release.pkg.advisories {
+			if a.covers(r.release) {
 				next = append(next, exposure{advisory: a, slot: slot})
 			}
 		}
@@ -40,8 +40,8 @@ func (d *deployment) rescan(runs []running, day int64) {
 
 // expose opens an exposure to a just published advisory if the deployment is affected.
 func (d *deployment) expose(a *advisory) {
-	slot, runs := d.slotOf(a.pkg.name)
-	if !runs || !a.covers(d.running[slot].version) {
+	slot, runs := d.slotOf(a.pkg)
+	if !runs || !a.covers(d.running[slot].release) {
 		return
 	}
 	at, _ := d.findExposure(a.id)

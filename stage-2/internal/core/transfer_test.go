@@ -194,8 +194,9 @@ func killedChild(t *testing.T, dir string) {
 	}
 }
 
-// Documents exported by earlier revisions must stay importable. This one was written by revision
-// 366c332; it is never written anew, so a change of the stored form that breaks it shows here.
+// Documents exported by stage 1 of the service must stay importable. This one was written by its
+// revision 366c332 and is never written anew, so a change of the stored form that breaks it shows
+// here.
 func TestAnEarlierExportIsStillRead(t *testing.T) {
 	doc, err := os.ReadFile("testdata/export-stage-1.json")
 	if err != nil {
@@ -208,8 +209,8 @@ func TestAnEarlierExportIsStillRead(t *testing.T) {
 	g.body(g.s.Summary(opsToken), 200, `{"day":7,"open_exposures":2,"overdue":0,"exploited_open":2,"risk":4500}`)
 	for i, e := range g.exposures() {
 		want := []wire.ExposureView{
-			{DeploymentID: "d1", AdvisoryID: "A1", Package: "libz", Version: "1.0.0", FixBy: 90, Exploited: true},
-			{DeploymentID: "d2", AdvisoryID: "A1", Package: "libz", Version: "1.1.0", FixBy: 90, Exploited: true},
+			{DeploymentID: "d1", AdvisoryID: "A1", Ecosystem: "plain", Package: "libz", Version: "1.0.0", FixBy: 90, Exploited: true},
+			{DeploymentID: "d2", AdvisoryID: "A1", Ecosystem: "plain", Package: "libz", Version: "1.1.0", FixBy: 90, Exploited: true},
 		}[i]
 		if e != want {
 			t.Errorf("%+v, want %+v", e, want)

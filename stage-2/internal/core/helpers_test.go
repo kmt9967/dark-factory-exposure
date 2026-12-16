@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"exposure/internal/wire"
@@ -68,9 +69,10 @@ func (g *rig) reset(body string) {
 	}
 }
 
-var ops7 = map[string]wire.Op{
+var opsByName = map[string]wire.Op{
 	"releases": wire.OpRelease, "advisories": wire.OpAdvisory, "exploited": wire.OpExploited,
 	"scans": wire.OpScan, "changes": wire.OpChange, "tokens": wire.OpToken, "plans": wire.OpPlan,
+	"yanks": wire.OpYank, "freezes": wire.OpFreeze,
 }
 
 // request builds the request of a call such as ("scans", "d1").
@@ -83,7 +85,7 @@ func request(token, what, id, key, body string) wire.Request {
 		path = "/deployments/" + id + "/" + what
 	}
 	return wire.NewRequest(wire.Received{
-		Op: ops7[what], Token: token, Path: path, PathID: id, Keys: []string{key},
+		Op: opsByName[what], Token: token, Path: path, PathID: id, Keys: []string{key},
 		Body: []byte(body),
 	})
 }
@@ -120,10 +122,24 @@ func (g *rig) body(r wire.Response, status int, body string) {
 
 func (g *rig) release(pkg string, day int, versions ...string) {
 	g.t.Helper()
+	g.releaseIn("plain", pkg, day, versions...)
+}
+
+func (g *rig) releaseIn(ecosystem, pkg string, day int, versions ...string) {
+	g.t.Helper()
 	for _, v := range versions {
-		g.want(g.post(feedToken, "releases", "",
-			fmt.Sprintf(`{"package":%q,"version":%q,"day":%d}`, pkg, v, day)), 201, "")
+		g.want(g.post(feedToken, "releases", "", versionBody(ecosystem, pkg, v, day)), 201, "")
 	}
+}
+
+func (g *rig) yank(ecosystem, pkg, version string, day int) {
+	g.t.Helper()
+	g.want(g.post(feedToken, "yanks", "", versionBody(ecosystem, pkg, version, day)), 200, "")
+}
+
+// versionBody is the body of a release and of a yank.
+func versionBody(ecosystem, pkg, version string, day int) string {
+	return fmt.Sprintf(`{"ecosystem":%q,"package":%q,"version":%q,"day":%d}`, ecosystem, pkg, version, day)
 }
 
 // advise publishes an advisory on libz for [1.0.0, 1.2.0).
@@ -134,9 +150,14 @@ func (g *rig) advise(id string, severity, day int) {
 
 func (g *rig) adviseRange(id, pkg, ranges string, severity, day int) {
 	g.t.Helper()
+	g.adviseIn("plain", id, pkg, ranges, severity, day)
+}
+
+func (g *rig) adviseIn(ecosystem, id, pkg, ranges string, severity, day int) {
+	g.t.Helper()
 	g.want(g.post(feedToken, "advisories", "", fmt.Sprintf(
-		`{"advisory_id":%q,"package":%q,"ranges":[%s],"severity":%d,"likelihood":7,"day":%d}`,
-		id, pkg, ranges, severity, day)), 201, "")
+		`{"advisory_id":%q,"ecosystem":%q,"package":%q,"ranges":[%s],"severity":%d,"likelihood":7,"day":%d}`,
+		id, ecosystem, pkg, ranges, severity, day)), 201, "")
 }
 
 func (g *rig) flag(id string, day int) {
@@ -147,12 +168,26 @@ func (g *rig) flag(id string, day int) {
 // scan reports that a deployment runs libz at a version, or nothing for "".
 func (g *rig) scan(deployment, libz string, day int) {
 	g.t.Helper()
-	packages := ""
-	if libz != "" {
-		packages = fmt.Sprintf(`{"package":"libz","version":%q}`, libz)
+	if libz == "" {
+		g.scanAll(deployment, day)
+	} else {
+		g.scanAll(deployment, day, "plain libz "+libz)
 	}
-	g.want(g.post(scannerToken, "scans", deployment,
-		fmt.Sprintf(`{"day":%d,"packages":[%s]}`, day, packages)), 200, "")
+}
+
+// scanAll reports what a deployment runs, each package as "heron libz 2.0".
+func (g *rig) scanAll(deployment string, day int, runs ...string) {
+	g.t.Helper()
+	g.want(g.post(scannerToken, "scans", deployment, scanBody(day, runs...)), 200, "")
+}
+
+func scanBody(day int, runs ...string) string {
+	entries := make([]string, len(runs))
+	for i, r := range runs {
+		f := strings.Fields(r)
+		entries[i] = fmt.Sprintf(`{"ecosystem":%q,"package":%q,"version":%q}`, f[0], f[1], f[2])
+	}
+	return fmt.Sprintf(`{"day":%d,"packages":[%s]}`, day, strings.Join(entries, ","))
 }
 
 // exposures lists every open exposure, as ops.

@@ -72,7 +72,7 @@ func (s *state) applyRecord(data []byte) error {
 // Close releases the journal. No request may be running or follow.
 func (s *Service) Close() error { return s.journal.Close() }
 
-// Execute answers one of the seven POSTs. When it returns, the answer is durable.
+// Execute answers one of the POSTs that change state. When it returns, the answer is durable.
 func (s *Service) Execute(r wire.Request) wire.Response {
 	plan := s.plan
 	if r.Op == wire.OpPlan {

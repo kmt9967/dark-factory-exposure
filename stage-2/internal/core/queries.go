@@ -70,6 +70,9 @@ func (s *state) listExposures(token string, q wire.ExposureQuery) (wire.Exposure
 			rows = rows[at:]
 		}
 		for i := range rows {
+			if q.Ecosystem != "" && rows[i].advisory.pkg.ecosystem != q.Ecosystem {
+				continue
+			}
 			if len(body.Exposures) == q.Limit {
 				body.HasMore = true
 				return body, nil

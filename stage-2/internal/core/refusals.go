@@ -58,8 +58,13 @@ func staleTime(day, highest int64) *refusal {
 		fmt.Sprintf("day %d is before day %d, which was already accepted", day, highest))
 }
 
-func alreadyReleased(pkg string, v version.V) *refusal {
-	return refuse(409, "already_released", fmt.Sprintf("%s %s is already released", pkg, v))
+func alreadyReleased(r *release) *refusal {
+	return refuse(409, "already_released",
+		fmt.Sprintf("%s %s is already released", r.pkg, r.version))
+}
+
+func alreadyYanked(r *release) *refusal {
+	return refuse(409, "already_yanked", fmt.Sprintf("%s %s is already yanked", r.pkg, r.version))
 }
 
 func alreadyExists(advisory string) *refusal {
@@ -71,7 +76,7 @@ func alreadyExploited(a *advisory) *refusal {
 		fmt.Sprintf("advisory %q is flagged since day %d", a.id, *a.exploitedDay))
 }
 
-func unknownRelease(pkg string, v version.V) *refusal {
+func unknownRelease(pkg pkgName, v version.V) *refusal {
 	return refuse(409, "unknown_release", fmt.Sprintf("%s %s has not been released", pkg, v))
 }
 

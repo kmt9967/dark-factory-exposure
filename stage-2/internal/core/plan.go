@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 
 	"exposure/internal/planner"
+	"exposure/internal/version"
 )
 
 // upgrades asks the planner for the day's plan, checks it, and names what it chose.
@@ -22,10 +23,10 @@ func (s *state) upgrades(day int64, slots int, plan propose) []upgradeEntry {
 	}
 	named := make([]upgradeEntry, len(lawful))
 	for i, u := range lawful {
-		p := s.packageList[u.Package]
+		p := s.packages[u.Package]
 		named[i] = upgradeEntry{
-			Deployment: s.deployments[u.Deployment].id, Package: p.name,
-			Version: p.releases[u.Release].version,
+			Deployment: s.deployments[u.Deployment].id, packageRef: refTo(p.pkgName),
+			Version: p.releases[u.Release].version.String(),
 		}
 	}
 	return named
@@ -42,14 +43,14 @@ func ask(plan propose, in *planner.Input) (proposed []planner.Upgrade, err error
 }
 
 // plannerInput is the state as the planner sees it. Indexes of deployments, packages, releases
-// and advisories are those of s.deployments, s.packageList, pkg.releases and pkg.advisories.
+// and advisories are those of s.deployments, s.packages, pkg.releases and pkg.advisories.
 func (s *state) plannerInput(day int64, slots int) *planner.Input {
 	in := &planner.Input{
 		Day: day, Slots: slots, PastSlots: s.pastSlots, PastPlans: s.pastPlans,
-		Packages:    make([]planner.Package, len(s.packageList)),
+		Packages:    make([]planner.Package, len(s.packages)),
 		Deployments: make([]planner.Deployment, len(s.deployments)),
 	}
-	for i, p := range s.packageList {
+	for i, p := range s.packages {
 		in.Packages[i] = *p.plannerView()
 	}
 
@@ -67,6 +68,7 @@ func (s *state) plannerInput(day int64, slots int) *planner.Input {
 	for i, d := range s.deployments {
 		in.Deployments[i] = d.plannerView(allRunning[:len(d.running):len(d.running)],
 			allOpen[:len(d.exposures)])
+		in.Deployments[i].Frozen = d.freezesFrom(day)
 		allRunning = allRunning[len(d.running):]
 		allOpen = allOpen[len(d.exposures):]
 	}
@@ -80,6 +82,17 @@ func resized[T any](old []T, n int) []T {
 		return make([]T, n)
 	}
 	return old[:n]
+}
+
+// freezesFrom returns the freezes that are not over on the day.
+func (d *deployment) freezesFrom(day int64) []planner.Span {
+	var left []planner.Span
+	for _, f := range d.freezes {
+		if f.until >= day {
+			left = append(left, planner.Span{From: f.from, Until: f.until})
+		}
+	}
+	return left
 }
 
 // plannerView fills running and open, which have exactly the room the deployment needs.
@@ -98,8 +111,9 @@ func (d *deployment) plannerView(running []planner.Running, open []planner.Open)
 		counts[d.exposures[i].slot]++
 	}
 	for i, r := range d.running {
-		at, _ := r.pkg.findRelease(r.version)
-		running[i] = planner.Running{Package: r.pkg.index, Release: at, Open: open[:0:counts[i]]}
+		running[i] = planner.Running{
+			Package: r.release.pkg.index, Release: r.release.index, Open: open[:0:counts[i]],
+		}
 		open = open[counts[i]:]
 	}
 	for i := range d.exposures {
@@ -113,18 +127,19 @@ func (d *deployment) plannerView(running []planner.Running, open []planner.Open)
 }
 
 // plannerView returns the package as the planner sees it. It is kept until a release, an
-// advisory or a flag changes it, because it can hold 600 times 3,000 entries.
+// advisory, a flag or a yank changes it, because it can hold 600 times 3,000 entries.
 func (p *pkg) plannerView() *planner.Package {
 	if p.forPlanner != nil {
 		return p.forPlanner
 	}
 	view := &planner.Package{
 		Name:       p.name,
+		Shared:     p.sharesSlots(),
 		Releases:   make([]planner.Release, len(p.releases)),
 		Advisories: make([]planner.Advisory, len(p.advisories)),
 	}
 	for i, r := range p.releases {
-		view.Releases[i].Day = r.day
+		view.Releases[i] = planner.Release{Day: r.day, Yanked: r.yanked}
 	}
 	inside := p.releasesInside()
 	for i, a := range p.advisories {
@@ -141,8 +156,11 @@ func (p *pkg) plannerView() *planner.Package {
 	return view
 }
 
-// releasesInside tells for every advisory and release whether the one covers the other. Releases
-// are in order, so each range is one stretch of them.
+// sharesSlots tells whether the upgrades of the package to one version take one slot together
+// rather than one each (stage 2, "Plans").
+func (n pkgName) sharesSlots() bool { return n.ecosystem != version.Plain }
+
+// releasesInside tells for every advisory and release whether the one covers the other.
 func (p *pkg) releasesInside() [][]bool {
 	width := len(p.releases)
 	p.insideCells = resized(p.insideCells, width*(len(p.advisories)+1))
@@ -155,15 +173,8 @@ func (p *pkg) releasesInside() [][]bool {
 	rows := make([][]bool, len(p.advisories))
 	for i, a := range p.advisories {
 		rows[i] = cells[i*width : (i+1)*width : (i+1)*width]
-		for _, r := range a.ranges {
-			from, to := 0, width
-			if r.Introduced != nil {
-				from, _ = p.findRelease(*r.Introduced)
-			}
-			if r.Fixed != nil {
-				to, _ = p.findRelease(*r.Fixed)
-			}
-			copy(rows[i][from:to], yes)
+		for _, s := range a.stretches {
+			copy(rows[i][s.from:s.to], yes)
 		}
 	}
 	return rows

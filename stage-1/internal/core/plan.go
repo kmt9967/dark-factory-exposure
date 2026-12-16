@@ -1,0 +1,148 @@
+package core
+
+import (
+	"fmt"
+	"log"
+	"runtime/debug"
+
+	"exposure/internal/planner"
+)
+
+// upgrades asks the planner for the day's plan, checks it, and names what it chose.
+func (s *state) upgrades(day int64, slots int, plan propose) []upgradeEntry {
+	in := s.plannerInput(day, slots)
+	proposed, err := ask(plan, in)
+	if err != nil {
+		log.Printf("plan for day %d: %v", day, err)
+	}
+	lawful, faults := settle(in, proposed)
+	if len(faults) > 0 {
+		log.Printf("plan for day %d: the planner's answer was repaired: %d faults, first: %s",
+			day, len(faults), faults[0])
+	}
+	named := make([]upgradeEntry, len(lawful))
+	for i, u := range lawful {
+		p := s.packageList[u.Package]
+		named[i] = upgradeEntry{
+			Deployment: s.deployments[u.Deployment].id, Package: p.name,
+			Version: p.releases[u.Release].version,
+		}
+	}
+	return named
+}
+
+// ask turns a panic of the planner into an empty proposal, which settle then completes.
+func ask(plan propose, in *planner.Input) (proposed []planner.Upgrade, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			proposed, err = nil, fmt.Errorf("the planner failed: %v\n%s", p, debug.Stack())
+		}
+	}()
+	return plan(in), nil
+}
+
+// plannerInput is the state as the planner sees it. Indexes of deployments, packages, releases
+// and advisories are those of s.deployments, s.packageList, pkg.releases and pkg.advisories.
+func (s *state) plannerInput(day int64, slots int) *planner.Input {
+	in := &planner.Input{
+		Day: day, Slots: slots,
+		Packages:    make([]planner.Package, len(s.packageList)),
+		Deployments: make([]planner.Deployment, len(s.deployments)),
+	}
+	for i, p := range s.packageList {
+		in.Packages[i] = *p.plannerView()
+	}
+
+	runs, exposures := 0, 0
+	for _, d := range s.deployments {
+		runs += len(d.running)
+		exposures += len(d.exposures)
+	}
+	// One array for each kind instead of thousands of small ones: this runs for every plan.
+	allRunning := make([]planner.Running, runs)
+	allOpen := make([]planner.Open, exposures)
+	for i, d := range s.deployments {
+		in.Deployments[i] = d.plannerView(allRunning[:len(d.running):len(d.running)],
+			allOpen[:len(d.exposures)])
+		allRunning = allRunning[len(d.running):]
+		allOpen = allOpen[len(d.exposures):]
+	}
+	return in
+}
+
+// plannerView fills running and open, which have exactly the room the deployment needs.
+func (d *deployment) plannerView(running []planner.Running, open []planner.Open) planner.Deployment {
+	out := planner.Deployment{
+		ID: d.id, Criticality: d.criticality, LastScan: -1, Running: running,
+	}
+	if d.lastScan != nil {
+		out.LastScan = *d.lastScan
+	}
+	for _, w := range d.windows {
+		out.Windows[w] = true
+	}
+	counts := make([]int, len(d.running))
+	for i := range d.exposures {
+		counts[d.exposures[i].slot]++
+	}
+	for i, r := range d.running {
+		at, _ := r.pkg.findRelease(r.version)
+		running[i] = planner.Running{Package: r.pkg.index, Release: at, Open: open[:0:counts[i]]}
+		open = open[counts[i]:]
+	}
+	for i := range d.exposures {
+		e := &d.exposures[i]
+		r := &running[e.slot]
+		r.Open = append(r.Open, planner.Open{
+			Advisory: e.advisory.index, Opened: e.opened, FixBy: e.fixBy,
+		})
+	}
+	return out
+}
+
+// plannerView returns the package as the planner sees it. It is kept until a release, an
+// advisory or a flag changes it, because it can hold 600 times 3,000 entries.
+func (p *pkg) plannerView() *planner.Package {
+	if p.forPlanner != nil {
+		return p.forPlanner
+	}
+	view := &planner.Package{
+		Name:       p.name,
+		Releases:   make([]planner.Release, len(p.releases)),
+		Advisories: make([]planner.Advisory, len(p.advisories)),
+	}
+	for i, r := range p.releases {
+		view.Releases[i].Day = r.day
+	}
+	for i, a := range p.advisories {
+		exploited := int64(-1)
+		if a.exploitedDay != nil {
+			exploited = *a.exploitedDay
+		}
+		view.Advisories[i] = planner.Advisory{
+			ID: a.id, Severity: a.severity, Likelihood: a.likelihood,
+			Published: a.published, Exploited: exploited, Inside: p.releasesInside(a),
+		}
+	}
+	p.forPlanner = view
+	return view
+}
+
+// releasesInside tells for every release whether the advisory covers it. Releases are in
+// order, so each range is one stretch of them.
+func (p *pkg) releasesInside(a *advisory) []bool {
+	inside := make([]bool, len(p.releases))
+	for _, r := range a.ranges {
+		from, to := 0, len(p.releases)
+		if r.Introduced != nil {
+			from, _ = p.findRelease(*r.Introduced)
+		}
+		if r.Fixed != nil {
+			to, _ = p.findRelease(*r.Fixed)
+		}
+		for i := from; i < to; i++ {
+			inside[i] = true
+		}
+	}
+	return inside
+}

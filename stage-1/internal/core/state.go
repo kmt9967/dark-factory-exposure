@@ -25,7 +25,10 @@ type state struct {
 	advisories  map[string]*advisory
 
 	planned map[int64]struct{} // the days that have a plan
-	answers map[answerKey]answer
+	// How many plans there are for each day of the week, and their slots together.
+	pastPlans [7]int
+	pastSlots [7]int64
+	answers   map[answerKey]answer
 
 	// Memory that plannerInput uses again for every plan.
 	planRunning []planner.Running

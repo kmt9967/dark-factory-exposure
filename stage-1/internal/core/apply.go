@@ -52,6 +52,8 @@ func (s *state) applyEvent(e *event) error {
 	case e.Plan != nil:
 		s.day = e.Plan.Day
 		s.planned[e.Plan.Day] = struct{}{}
+		s.pastPlans[weekday(e.Plan.Day)]++
+		s.pastSlots[weekday(e.Plan.Day)] += int64(e.Plan.Slots)
 		return nil
 	default:
 		return fmt.Errorf("an event of no known kind")

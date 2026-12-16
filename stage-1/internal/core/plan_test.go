@@ -32,7 +32,12 @@ func (g *rig) planned(body string) []wire.UpgradeView {
 }
 
 func TestPlanNamesWhatThePlannerChose(t *testing.T) {
-	g := planRig(t, nil)
+	g := planRig(t, func(in *planner.Input) []planner.Upgrade {
+		if in.Slots == 0 {
+			return nil
+		}
+		return []planner.Upgrade{{Deployment: 2, Package: 0, Release: 2}} // d3, libz 1.2.0
+	})
 	want := []wire.UpgradeView{{DeploymentID: "d3", Package: "libz", Version: "1.2.0"}}
 	if got := g.planned(`{"day":1,"slots":5}`); !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, want %v", got, want)
@@ -169,4 +174,38 @@ func TestPlannerIsHurriedWhenPlansWait(t *testing.T) {
 	}
 	leave <- true
 	done.Wait()
+}
+
+// The planner learns how many slots earlier plans had on each day of the week, also after a
+// restart and an import. Refused and repeated plans do not count.
+func TestPlannerKnowsThePastSlots(t *testing.T) {
+	g := newRig(t)
+	plan := func(day, slots int, wantSlots [7]int64, wantPlans [7]int) {
+		t.Helper()
+		asked := false
+		g.s.plan = func(in *planner.Input) []planner.Upgrade {
+			asked = true
+			if in.PastSlots != wantSlots || in.PastPlans != wantPlans {
+				t.Errorf("day %d: %v slots in %v plans, want %v in %v", day, in.PastSlots, in.PastPlans, wantSlots, wantPlans)
+			}
+			return nil
+		}
+		body := fmt.Sprintf(`{"day":%d,"slots":%d}`, day, slots)
+		g.want(g.postKey(opsToken, "plans", "", fmt.Sprint(day), body), 201, "")
+		if !asked {
+			t.Errorf("day %d: the planner was not asked", day)
+		}
+		g.want(g.postKey(opsToken, "plans", "", fmt.Sprint(day), body), 201, "")
+		g.want(g.post(opsToken, "plans", "", body), 409, "already_planned")
+	}
+	plan(1, 36, [7]int64{}, [7]int{})
+	plan(6, 12, [7]int64{1: 36}, [7]int{1: 1})
+	g.restart()
+	plan(8, 30, [7]int64{1: 36, 6: 12}, [7]int{1: 1, 6: 1})
+	g.reimport()
+	plan(13, 0, [7]int64{1: 66, 6: 12}, [7]int{1: 2, 6: 1})
+	plan(14, 1000, [7]int64{1: 66, 6: 12}, [7]int{1: 2, 6: 2})
+	plan(15, 5, [7]int64{0: 1000, 1: 66, 6: 12}, [7]int{0: 1, 1: 2, 6: 2})
+	g.reset(smallFleet)
+	plan(0, 5, [7]int64{}, [7]int{})
 }

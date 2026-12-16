@@ -193,3 +193,36 @@ func killedChild(t *testing.T, dir string) {
 		os.Stdout.Write(append(r.Body, '\n'))
 	}
 }
+
+// Documents exported by earlier revisions must stay importable. This one was written by revision
+// 366c332; it is never written anew, so a change of the stored form that breaks it shows here.
+func TestAnEarlierExportIsStillRead(t *testing.T) {
+	doc, err := os.ReadFile("testdata/export-stage-1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := newRig(t)
+	if err := g.s.Import(doc); err != nil {
+		t.Fatal(err)
+	}
+	g.body(g.s.Summary(opsToken), 200, `{"day":7,"open_exposures":2,"overdue":0,"exploited_open":2,"risk":4500}`)
+	for i, e := range g.exposures() {
+		want := []wire.ExposureView{
+			{DeploymentID: "d1", AdvisoryID: "A1", Package: "libz", Version: "1.0.0", FixBy: 90, Exploited: true},
+			{DeploymentID: "d2", AdvisoryID: "A1", Package: "libz", Version: "1.1.0", FixBy: 90, Exploited: true},
+		}[i]
+		if e != want {
+			t.Errorf("%+v, want %+v", e, want)
+		}
+	}
+	g.body(g.postKey(opsToken, "plans", "", "plan-1", `{"day":1,"slots":36}`), 201,
+		`{"plan":{"day":1,"slots":36,"upgrades":[{"deployment_id":"d3","package":"libz","version":"1.2.0"}]}}`)
+	g.want(g.post(feedToken, "releases", "", release100), 401, "unauthenticated")
+	g.want(g.postKey("feed-2", "releases", "", "stale", `{"package":"libz","version":"9.0.0","day":1}`), 409, "stale_time")
+	g.want(g.post(opsToken, "tokens", "", `{"role":"scanner","token":"feed-token","day":7}`), 409, "token_taken")
+	g.want(g.post(opsToken, "plans", "", `{"day":7,"slots":1}`), 409, "already_planned")
+	in := g.s.state.plannerInput(8, 1)
+	if in.PastSlots != [7]int64{0: 12, 1: 36} || in.PastPlans != [7]int{0: 1, 1: 1} {
+		t.Errorf("past slots %v in plans %v", in.PastSlots, in.PastPlans)
+	}
+}

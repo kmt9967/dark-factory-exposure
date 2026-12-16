@@ -45,7 +45,7 @@ func ask(plan propose, in *planner.Input) (proposed []planner.Upgrade, err error
 // and advisories are those of s.deployments, s.packageList, pkg.releases and pkg.advisories.
 func (s *state) plannerInput(day int64, slots int) *planner.Input {
 	in := &planner.Input{
-		Day: day, Slots: slots,
+		Day: day, Slots: slots, PastSlots: s.pastSlots, PastPlans: s.pastPlans,
 		Packages:    make([]planner.Package, len(s.packageList)),
 		Deployments: make([]planner.Deployment, len(s.deployments)),
 	}

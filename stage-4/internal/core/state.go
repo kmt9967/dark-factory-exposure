@@ -91,7 +91,7 @@ type deployment struct {
 
 	settings []settings // at least the reset's
 	scans    []scan
-	closings []closing // in the order they closed
+	past     past
 	revised  []revised // in the order they were
 }
 

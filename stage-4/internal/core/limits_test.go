@@ -39,6 +39,8 @@ func TestLimits(t *testing.T) {
 	}
 	t.Run("every scan changes everything", func(t *testing.T) { scansChangeEverything(t) })
 	t.Run("all exposures come and go", func(t *testing.T) { comeAndGo(t) })
+	t.Run("scans come late", func(t *testing.T) { scansComeLate(t) })
+	t.Run("late scans and amendments", func(t *testing.T) { lateAndRevised(t) })
 }
 
 const (
@@ -194,7 +196,15 @@ func (c *clock) readThePast(g *rig, highest int64) {
 			return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Moment: wire.Moment{AsOf: &day}, Ecosystem: version.Heron})
 		},
 		"a deployment as of a day": func(day int64) wire.Response { return g.s.Deployment(opsToken, "d123", &day, "") },
-		"500 exposures of now":     func(int64) wire.Response { return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) },
+		"summary as known on a day": func(day int64) wire.Response {
+			known := day + (highest-day)/2
+			return g.s.Summary(opsToken, wire.Moment{AsOf: &day, Known: &known}, "")
+		},
+		"500 exposures as known on a day": func(day int64) wire.Response {
+			known := min(highest, day+7)
+			return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500, Moment: wire.Moment{AsOf: &day, Known: &known}})
+		},
+		"500 exposures of now": func(int64) wire.Response { return g.s.Exposures(opsToken, wire.ExposureQuery{Limit: 500}) },
 	}
 	for _, name := range slices.Sorted(maps.Keys(reads)) {
 		for i := range int64(20) {
@@ -535,9 +545,21 @@ func savedState(t *testing.T, path string) {
 // exposures that a deployment can have.
 func comeAndGo(t *testing.T) {
 	c := &clock{t: t}
+	g := comeAndGoRig(t)
+	defer func() { g.s.Close() }()
+	for day := range fullDays {
+		for d := range fullDeployments {
+			c.time("POST scans", time.Second, func() { g.scanComeAndGo(d, day) })
+		}
+	}
+	c.measureThePast(g, fullDays-1)
+}
+
+// comeAndGoRig has one package and 600 advisories on it, half of them for one version and half
+// for another.
+func comeAndGoRig(t testing.TB) *rig {
 	g := &rig{t: t, dir: t.TempDir()}
 	g.open()
-	defer func() { g.s.Close() }()
 	g.reset(fullFleet())
 	g.releaseIn("heron", longName(0), 0, "1", "2", "3")
 	for i := range fullAdvisories {
@@ -547,23 +569,27 @@ func comeAndGo(t *testing.T) {
 		}
 		g.adviseIn("heron", fmt.Sprintf("ADV-%04d", i), longName(0), ranges, i%101, 0)
 	}
-	for day := range fullDays {
-		for d := range fullDeployments {
-			c.time("POST scans", time.Second, func() {
-				g.scanAll(fmt.Sprintf("d%03d", d), day, fmt.Sprintf("heron %s 0!%d.0.0.0.0", longName(0), 1+day%2))
-			})
-		}
-	}
+	return g
+}
+
+// scanComeAndGo reports the one version on even days and the other on odd ones.
+func (g *rig) scanComeAndGo(d, day int) {
+	g.scanAll(fmt.Sprintf("d%03d", d), day, fmt.Sprintf("heron %s 0!%d.0.0.0.0", longName(0), 1+day%2))
+}
+
+// measureThePast times reads, an import and a start, and checks that these keep the state.
+func (c *clock) measureThePast(g *rig, highest int64) {
+	c.t.Helper()
 	summary := g.s.Summary(opsToken, wire.Moment{}, "")
-	t.Logf("state: %s; memory: %s", summary.Body, memory())
-	c.readThePast(g, fullDays-1)
+	c.t.Logf("state: %s; memory: %s", summary.Body, memory())
+	c.readThePast(g, highest)
 	doc, err := g.s.Export()
 	if err != nil {
-		t.Fatal(err)
+		c.t.Fatal(err)
 	}
 	c.time("import", 10*time.Second, func() { g.importDocument(doc) })
 	c.time("restart", 20*time.Second, g.restart)
 	g.body(g.s.Summary(opsToken, wire.Moment{}, ""), 200, string(summary.Body))
-	t.Logf("memory after a restart: %s", memory())
+	c.t.Logf("memory after a restart: %s", memory())
 	c.print()
 }

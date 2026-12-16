@@ -77,8 +77,8 @@ func (d *deployment) close(ended []exposure, at moment) {
 	for i := range ended {
 		numbers[i] = ended[i].advisory.number
 		if i+1 == len(ended) || order(ended[i], ended[i+1]) != 0 {
-			d.closings = append(d.closings, closing{
-				opened: ended[i].opened, closed: at, known: ended[i].known,
+			d.past.add(closing{
+				times:      times{ended[i].opened, at, ended[i].known},
 				advisories: numbers[from : i+1 : i+1],
 			})
 			from = i + 1

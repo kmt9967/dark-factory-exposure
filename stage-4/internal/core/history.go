@@ -59,9 +59,55 @@ type scan struct {
 // Those that opened and closed on one day were never there at the end of one, but a late scan
 // needs them to tell what opened when.
 type closing struct {
+	times
+	advisories []int32
+}
+
+// times are when an exposure opened and closed.
+type times struct {
 	opened, closed moment
-	known          int64 // the highest day when it became known that they opened then
-	advisories     []int32
+	known          int64 // the highest day when it became known that it opened then
+}
+
+// past is the closings of a deployment, in the order they closed.
+type past struct {
+	closings []closing
+	// opened has, for every closingsAtOnce of them, the earliest day on which one opened. Each
+	// amendment can close an exposure of every deployment, and few of many thousand closings
+	// tell of any one day, so a read passes over the others in steps.
+	opened []int64
+}
+
+const closingsAtOnce = 16
+
+func (p *past) add(c closing) {
+	if len(p.closings)%closingsAtOnce == 0 {
+		p.opened = append(p.opened, c.opened.day)
+	}
+	last := &p.opened[len(p.opened)-1]
+	*last = min(*last, c.opened.day)
+	p.closings = append(p.closings, c)
+}
+
+// cut drops all but the first n.
+func (p *past) cut(n int) {
+	whole := n - n%closingsAtOnce
+	rest := p.closings[whole:n]
+	p.closings, p.opened = p.closings[:whole], p.opened[:whole/closingsAtOnce]
+	for _, c := range rest {
+		p.add(c)
+	}
+}
+
+// eachOn calls visit with the closings of what was open at the end of a day.
+func (p *past) eachOn(day int64, visit func(c *closing)) {
+	for i := countUpTo(p.closings, func(c *closing) int64 { return c.closed.day }, day); i < len(p.closings); i++ {
+		if i%closingsAtOnce == 0 && p.opened[i/closingsAtOnce] > day {
+			i += closingsAtOnce - 1
+		} else if c := &p.closings[i]; c.opened.day <= day {
+			visit(c)
+		}
+	}
 }
 
 // revised is what a late scan has shown to be otherwise: exposures as they were known before the
@@ -130,17 +176,17 @@ func (s *state) eachOpen(d *deployment, r reading, visit func(a *advisory, opene
 		}
 	}
 	group := func(c *closing) {
-		if c.opened.day <= r.day && r.day < c.closed.day && c.known <= r.known {
+		if c.known <= r.known {
 			for _, number := range c.advisories {
 				visit(s.published[number], c.opened.day)
 			}
 		}
 	}
-	for i := len(d.closings) - 1; i >= 0 && d.closings[i].closed.day > r.day; i-- {
-		group(&d.closings[i])
-	}
+	d.past.eachOn(r.day, group)
 	for i := len(d.revised) - 1; i >= 0 && d.revised[i].until > r.known; i-- {
-		group(&d.revised[i].closing)
+		if c := &d.revised[i].closing; c.opened.day <= r.day && r.day < c.closed.day {
+			group(c)
+		}
 	}
 }
 

@@ -17,6 +17,7 @@ type rewriting struct {
 	place       []int32    // by advisory.number: 1 + the index in about, or 0
 	old         []period   // the exposures to them that touch the time from from to until
 	new         []period   // what takes their place
+	group       []int32    // memory of grouped
 }
 
 // affected is an advisory for which a late scan makes a difference.
@@ -28,11 +29,10 @@ type affected struct {
 
 // period is one exposure from its opening to its closing, which is never while it is open.
 type period struct {
-	number         int32 // the advisory's
-	opened, closed moment
-	known          int64 // as in closing
-	next           int32 // 1 + the index in rewriting.old of another one to the same advisory
-	stays          bool
+	times
+	number int32 // the advisory's
+	next   int32 // 1 + the index in rewriting.old of another one to the same advisory
+	stays  bool
 }
 
 // rewrite makes the exposures what they are with the scan at an index of d.scans, after which
@@ -40,7 +40,7 @@ type period struct {
 func (s *state) rewrite(d *deployment, index int) {
 	w := &s.rewriting
 	*w = rewriting{from: d.scans[index].from, until: never,
-		about: w.about[:0], place: resized(w.place, len(s.published)), old: w.old[:0], new: w.new[:0]}
+		about: w.about[:0], place: resized(w.place, len(s.published)), old: w.old[:0], new: w.new[:0], group: w.group}
 	clear(w.place)
 	if index+1 < len(d.scans) {
 		w.until = d.scans[index+1].from
@@ -99,23 +99,24 @@ func eachDifference(before, after []running, visit func(p *pkg, was, is *release
 // take moves the exposures that the scan may change from the deployment to w.old: those that
 // held at some moment from w.from up to and including w.until.
 func (w *rewriting) take(d *deployment) {
-	taken := func(number int32, opened, closed moment, known int64) bool {
+	taken := func(number int32, at times) bool {
 		i := w.place[number]
 		if i == 0 {
 			return false
 		}
 		one := &w.about[i-1]
-		w.old = append(w.old, period{number: number, opened: opened, closed: closed, known: known, next: one.first})
+		w.old = append(w.old, period{times: at, number: number, next: one.first})
 		one.first = int32(len(w.old))
 		return true
 	}
 	d.exposures = slices.DeleteFunc(d.exposures, func(e exposure) bool {
-		return !w.until.before(e.opened) && taken(e.advisory.number, e.opened, never, e.known)
+		return !w.until.before(e.opened) && taken(e.advisory.number, times{e.opened, never, e.known})
 	})
-	for i := len(d.closings) - 1; i >= 0 && w.from.before(d.closings[i].closed); i-- {
-		if c := &d.closings[i]; !w.until.before(c.opened) {
+	closings := d.past.closings
+	for i := len(closings) - 1; i >= 0 && w.from.before(closings[i].closed); i-- {
+		if c := &closings[i]; !w.until.before(c.opened) {
 			c.advisories = slices.DeleteFunc(c.advisories, func(number int32) bool {
-				return taken(number, c.opened, c.closed, c.known)
+				return taken(number, c.times)
 			})
 		}
 	}
@@ -137,7 +138,7 @@ func (w *rewriting) renew(one *affected, day int64) {
 		}
 	}
 	add := func(opened, closed moment) {
-		p := period{number: one.advisory.number, opened: opened, closed: closed, known: day}
+		p := period{times: times{opened, closed, day}, number: one.advisory.number}
 		for i := one.first; i != 0; i = w.old[i-1].next {
 			// Reads tell only days, so one with the same days is nothing new.
 			if was := &w.old[i-1]; !was.stays && was.opened.day == opened.day && was.closed.day == closed.day {
@@ -184,51 +185,64 @@ func (s *state) keep(d *deployment, w *rewriting) {
 	})
 	sortByAdvisory(d.exposures)
 
-	after := len(d.closings)
-	for after > 0 && w.from.before(d.closings[after-1].closed) {
+	closings := d.past.closings
+	after := len(closings)
+	for after > 0 && w.from.before(closings[after-1].closed) {
 		after--
 	}
-	groups := append(grouped(w.new), d.closings[after:]...)
-	slices.SortFunc(groups, closing.order)
-	d.closings = d.closings[:after]
-	for _, c := range groups {
-		switch last := len(d.closings) - 1; {
+	groups := append(w.grouped(w.new), closings[after:]...)
+	slices.SortFunc(groups, func(a, b closing) int { return a.order(b.times) })
+	d.past.cut(after)
+	for i := range groups {
+		switch c := &groups[i]; {
 		case len(c.advisories) == 0:
-		case last >= after && d.closings[last].order(c) == 0:
-			d.closings[last].advisories = append(d.closings[last].advisories, c.advisories...)
+		case i+1 < len(groups) && groups[i+1].times == c.times:
+			groups[i+1].advisories = append(groups[i+1].advisories, c.advisories...)
 		default:
-			d.closings = append(d.closings, c)
+			d.past.add(*c)
 		}
 	}
 
 	w.old = slices.DeleteFunc(w.old, func(p period) bool {
 		return p.stays || p.known == s.day || p.opened.day == p.closed.day
 	})
-	for _, c := range grouped(w.old) {
+	for _, c := range w.grouped(w.old) {
 		d.revised = append(d.revised, revised{c, s.day})
 	}
 }
 
 // order puts closings in the order of the moments they closed. Two that are equal in it can be
 // one.
-func (c closing) order(o closing) int {
-	return cmp.Or(c.closed.compare(o.closed), c.opened.compare(o.opened), cmp.Compare(c.known, o.known))
+func (t times) order(o times) int {
+	return cmp.Or(t.closed.compare(o.closed), t.opened.compare(o.opened), cmp.Compare(t.known, o.known))
 }
 
-// grouped puts periods that have all but the advisory in common together. It sorts them.
-func grouped(periods []period) []closing {
-	of := func(p *period) closing { return closing{opened: p.opened, closed: p.closed, known: p.known} }
-	slices.SortFunc(periods, func(a, b period) int { return of(&a).order(of(&b)) })
-	numbers := make([]int32, len(periods))
+// grouped puts periods of the same times together.
+func (w *rewriting) grouped(periods []period) []closing {
+	w.group = resized(w.group, len(periods))
+	found := map[times]int32{}
 	var groups []closing
-	from := 0
+	var sizes []int
+	at := int32(0)
 	for i := range periods {
-		numbers[i] = periods[i].number
-		if c := of(&periods[i]); i+1 == len(periods) || c.order(of(&periods[i+1])) != 0 {
-			c.advisories = numbers[from : i+1 : i+1]
-			groups = append(groups, c)
-			from = i + 1
+		if p := &periods[i]; i == 0 || p.times != periods[i-1].times { // mostly they are the same
+			known := false
+			if at, known = found[p.times]; !known {
+				at = int32(len(groups))
+				found[p.times] = at
+				groups, sizes = append(groups, closing{times: p.times}), append(sizes, 0)
+			}
 		}
+		w.group[i] = at
+		sizes[at]++
+	}
+	numbers := make([]int32, len(periods))
+	for i, n := range sizes {
+		groups[i].advisories, numbers = numbers[:0:n], numbers[n:]
+	}
+	for i := range periods {
+		g := &groups[w.group[i]]
+		g.advisories = append(g.advisories, periods[i].number)
 	}
 	return groups
 }

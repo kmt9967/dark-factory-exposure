@@ -153,7 +153,9 @@ button:disabled { cursor: default; opacity: .55; }
 #tile-exploited.alarm { border: 2px solid var(--exploited); background: var(--exploited-soft); }
 #tile-overdue.alarm { border: 2px dashed var(--overdue); background: var(--overdue-soft); }
 .tile.alarm dd:not(.hint), .tile.alarm .hint { color: var(--text); }
-.stale .tiles, .stale .panel { border-style: dashed; opacity: .85; }
+/* Old figures: quieter text, still readable. The banner and the tag say it in words. */
+.stale .tile dd:not(.hint), .stale .rows { color: var(--muted); }
+.stale .panel { border: 1px dashed var(--overdue); }
 
 .mark-exploited { color: var(--exploited); }
 .mark-overdue { color: var(--overdue); }
@@ -200,4 +202,10 @@ button:disabled { cursor: default; opacity: .55; }
   }
   .list-head .row { font-size: .8rem; font-weight: 700; color: var(--muted); padding-top: 8px; padding-bottom: 8px; }
   .label { display: none; }
+}
+
+/* Tablets: six columns still fit if the version gets the most room. */
+@media (min-width: 760px) and (max-width: 999px) {
+  .row { grid-template-columns: minmax(0, .8fr) minmax(0, .9fr) minmax(0, 1.2fr) minmax(0, 1.8fr) 5.5rem 8rem; column-gap: 12px; }
+  .code { font-size: .85rem; }
 }

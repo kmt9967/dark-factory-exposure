@@ -1,0 +1,146 @@
+// Package api is the HTTP surface: it turns a request into a call on the core and writes
+// the answer. It reads what came off the socket and decides nothing about the domain.
+package api
+
+import (
+	"log"
+	"net/http"
+	"net/url"
+	"runtime/debug"
+	"strconv"
+	"strings"
+
+	"exposure/internal/wire"
+)
+
+// Core is what the surface asks of the domain core; *core.Service implements it.
+type Core interface {
+	Execute(wire.Request) wire.Response
+	Deployment(token, id string) wire.Response
+	Advisory(token, id string) wire.Response
+	Exposures(token string, q wire.ExposureQuery) wire.Response
+	Summary(token string) wire.Response
+	Reset(wire.Fleet) error
+	Export() ([]byte, error)
+	Import([]byte) error
+}
+
+// Server routes requests to a Core.
+type Server struct {
+	core      Core
+	importing chan struct{} // one import at a time: its body can be very large
+}
+
+// New returns the handler of the whole service.
+func New(core Core) *Server {
+	return &Server{core: core, importing: make(chan struct{}, 1)}
+}
+
+// ServeHTTP implements http.Handler.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// One broken request must not take its connection down without an answer. Nothing is
+	// written before the handler returns a response, so a 500 can still be sent.
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("panic in %s %q: %v\n%s", r.Method, r.URL.Path, p, debug.Stack())
+			write(w, wire.Error(http.StatusInternalServerError, wire.CodeInternal, "the request failed"))
+		}
+	}()
+	write(w, s.route(w, r))
+}
+
+func write(w http.ResponseWriter, res wire.Response) {
+	if res.Status == http.StatusNoContent {
+		w.WriteHeader(res.Status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(res.Body)))
+	w.WriteHeader(res.Status)
+	// A failed write means the client has gone; there is nobody left to tell.
+	_, _ = w.Write(res.Body)
+}
+
+func (s *Server) route(w http.ResponseWriter, r *http.Request) wire.Response {
+	path, ok := segments(r.URL)
+	if !ok {
+		return notFound()
+	}
+	get, post := r.Method == http.MethodGet, r.Method == http.MethodPost
+	switch {
+	case len(path) == 1:
+		switch {
+		case get && path[0] == "health":
+			return wire.JSON(http.StatusOK, map[string]string{"status": "ok"})
+		case get && path[0] == "exposures":
+			return s.core.Exposures(bearer(r), wire.ParseExposureQuery(r.URL.RawQuery))
+		case get && path[0] == "summary":
+			return s.core.Summary(bearer(r))
+		case post && path[0] == "releases":
+			return s.execute(w, r, wire.OpRelease, path, "")
+		case post && path[0] == "advisories":
+			return s.execute(w, r, wire.OpAdvisory, path, "")
+		case post && path[0] == "tokens":
+			return s.execute(w, r, wire.OpToken, path, "")
+		case post && path[0] == "plans":
+			return s.execute(w, r, wire.OpPlan, path, "")
+		}
+	case len(path) == 2:
+		switch {
+		case get && path[0] == "deployments":
+			return s.core.Deployment(bearer(r), path[1])
+		case get && path[0] == "advisories":
+			return s.core.Advisory(bearer(r), path[1])
+		case path[0] == "_test":
+			switch {
+			case post && path[1] == "reset":
+				return s.reset(w, r)
+			case get && path[1] == "export":
+				return s.export()
+			case post && path[1] == "import":
+				return s.importState(w, r)
+			}
+		}
+	case len(path) == 3 && post:
+		switch {
+		case path[0] == "advisories" && path[2] == "exploited":
+			return s.execute(w, r, wire.OpExploited, path, path[1])
+		case path[0] == "deployments" && path[2] == "scans":
+			return s.execute(w, r, wire.OpScan, path, path[1])
+		case path[0] == "deployments" && path[2] == "changes":
+			return s.execute(w, r, wire.OpChange, path, path[1])
+		}
+	}
+	return notFound()
+}
+
+// segments splits the path before decoding it, so an encoded slash stays inside its id.
+// Empty segments match nothing.
+func segments(u *url.URL) ([]string, bool) {
+	rest, ok := strings.CutPrefix(u.EscapedPath(), "/")
+	if !ok {
+		return nil, false
+	}
+	parts := strings.SplitN(rest, "/", 4)
+	for i, part := range parts {
+		decoded, err := url.PathUnescape(part)
+		if err != nil || decoded == "" {
+			return nil, false
+		}
+		parts[i] = decoded
+	}
+	return parts, true
+}
+
+func notFound() wire.Response {
+	return wire.Error(http.StatusNotFound, wire.CodeNotFound, "there is no such route")
+}
+
+// bearer is the token of the Authorization header, or "" when there is none.
+func bearer(r *http.Request) string {
+	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimLeft(token, " ")
+}

@@ -20,14 +20,19 @@ type Input struct {
 // Package is one package with its releases, oldest version first, and its advisories.
 type Package struct {
 	Name       string
+	Shared     bool // all upgrades of it to one release take one slot together
 	Releases   []Release
 	Advisories []Advisory
 }
 
 // Release is one released version.
 type Release struct {
-	Day int64 // the day it was released
+	Day    int64 // the day it was released
+	Yanked bool  // no plan may move to it
 }
+
+// Span is a range of days, both ends included.
+type Span struct{ From, Until int64 }
 
 // Advisory is one published advisory.
 type Advisory struct {
@@ -42,6 +47,7 @@ type Deployment struct {
 	ID          string
 	Criticality int
 	Windows     [7]bool
+	Frozen      []Span // the freezes that are not over, also those still to begin
 	LastScan    int64
 	Running     []Running
 }

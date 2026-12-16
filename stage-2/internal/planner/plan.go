@@ -32,7 +32,7 @@ const (
 )
 
 func bestPlan(in *Input, newest [][]int) []Upgrade {
-	plan := []Upgrade{}
+	plan, slots := []Upgrade{}, countSlots(in.Packages)
 	if in.Slots <= 0 || len(in.Packages) == 0 {
 		return plan
 	}
@@ -41,9 +41,13 @@ func bestPlan(in *Input, newest [][]int) []Upgrade {
 	judgeAll(in, o, candidates)
 	for i := range candidates {
 		c := &candidates[i]
-		if len(plan) == in.Slots || !c.closes && c.value <= 0 {
+		if !c.closes && c.value <= 0 {
 			break
 		}
+		if slots.used+slots.cost(c.pkg, c.target) > in.Slots {
+			continue
+		}
+		slots.add(c.pkg, c.target)
 		plan = append(plan, Upgrade{c.deployment, c.pkg, c.target})
 	}
 	return plan

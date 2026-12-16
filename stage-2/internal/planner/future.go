@@ -1,5 +1,7 @@
 package planner
 
+import "slices"
+
 // random is a small fixed generator (splitmix64): plans must be the same for the same input,
 // whatever the version of the standard library.
 type random uint64
@@ -69,9 +71,12 @@ func (o *outlook) newFuture(in *Input, p, scenarios int) *future {
 	pkg := &in.Packages[p]
 	f := &future{curves: make([][]float32, len(pkg.Advisories))}
 	last := len(pkg.Releases) - 1
-	for t := max(0, last-newestTargets+1); t <= last; t++ {
-		f.targets = append(f.targets, t)
+	for t := last; t >= 0 && len(f.targets) < newestTargets; t-- {
+		if !pkg.Releases[t].Yanked {
+			f.targets = append(f.targets, t)
+		}
 	}
+	slices.Reverse(f.targets)
 	known := make([]float32, lookahead*len(f.targets))
 	waiting := -1 // days since the last advisory that no release fixes yet
 	for a := range pkg.Advisories {

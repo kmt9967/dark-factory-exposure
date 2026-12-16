@@ -33,7 +33,7 @@ func quickCandidates(in *Input, o *outlook, newest [][]int) []candidate {
 	}
 	for d := range in.Deployments {
 		deployment := &in.Deployments[d]
-		if !inWindow(deployment, in.Day) {
+		if !deployment.openOn(in.Day) {
 			continue
 		}
 		// Passing over a deployment that has few windows costs more days.
@@ -43,8 +43,8 @@ func quickCandidates(in *Input, o *outlook, newest [][]int) []candidate {
 			pkg := &in.Packages[running.Package]
 			c := candidate{deployment: d, pkg: running.Package, running: running,
 				closes: closable(running, newest[running.Package]),
-				target: len(pkg.Releases) - 1}
-			if !c.closes && running.Release == c.target {
+				target: pkg.newestTarget()}
+			if !c.closes && running.Release >= c.target {
 				continue
 			}
 			if c.closes {
@@ -87,6 +87,15 @@ func daysToNextWindow(d *Deployment, day int64) int {
 		wait++
 	}
 	return wait
+}
+
+// newestTarget is the newest release a plan may move to, or -1.
+func (p *Package) newestTarget() int {
+	i := len(p.Releases) - 1
+	for i >= 0 && p.Releases[i].Yanked {
+		i--
+	}
+	return i
 }
 
 // closingTarget is the newest release that closes one of the pair's exposures.

@@ -12,9 +12,10 @@ func randomInput(rng *rand.Rand) *Input {
 	in := &Input{Day: int64(rng.Intn(200)), Slots: []int{0, 1, 3, 12, 1000}[rng.Intn(5)],
 		Quick: rng.Intn(2) == 0}
 	for p := 0; p < 1+rng.Intn(6); p++ {
-		pkg := Package{Name: string(rune('a' + p))}
+		pkg := Package{Name: string(rune('a' + p)), Shared: rng.Intn(3) > 0}
 		for i := rng.Intn(8); i > 0; i-- {
-			pkg.Releases = append(pkg.Releases, Release{Day: int64(rng.Intn(int(in.Day) + 1))})
+			pkg.Releases = append(pkg.Releases, Release{
+				Day: int64(rng.Intn(int(in.Day) + 1)), Yanked: rng.Intn(5) == 0})
 		}
 		for a := rng.Intn(6); a > 0; a-- {
 			adv := Advisory{ID: string(rune('A'+rng.Intn(26))) + string(rune('0'+a)),
@@ -36,6 +37,10 @@ func randomInput(rng *rand.Rand) *Input {
 		dep := Deployment{ID: string(rune('a' + d)), Criticality: 1 + rng.Intn(5)}
 		for w := range dep.Windows {
 			dep.Windows[w] = rng.Intn(2) == 0
+		}
+		if rng.Intn(3) == 0 {
+			from := in.Day + int64(rng.Intn(4)) - 1
+			dep.Frozen = []Span{{from, from + int64(rng.Intn(3)) + 1}}
 		}
 		for p := range in.Packages {
 			pkg := &in.Packages[p]
@@ -78,15 +83,19 @@ func TestPlanFollowsTheRulesOnStrangeInputs(t *testing.T) {
 }
 
 func TestLegalRefusesEachBrokenRule(t *testing.T) {
+	exposed := []Open{{0, 0, 90}}
 	in := &Input{Day: 1, Slots: 1,
-		Packages: []Package{{Name: "a", Releases: make([]Release, 3), Advisories: []Advisory{
-			{ID: "A", Severity: 50, Exploited: -1, Inside: []bool{true, true, false}}}}},
+		Packages: []Package{{Name: "a", Releases: []Release{{}, {}, {}, {Yanked: true}},
+			Advisories: []Advisory{{ID: "A", Severity: 50, Exploited: -1,
+				Inside: []bool{true, true, false, false}}}}},
 		Deployments: []Deployment{
 			{ID: "d1", Criticality: 1, Windows: [7]bool{1: true},
-				Running: []Running{{Package: 0, Release: 0, Open: []Open{{0, 0, 90}}}}},
+				Running: []Running{{Package: 0, Release: 0, Open: exposed}}},
 			{ID: "d2", Criticality: 1, Windows: [7]bool{2: true},
-				Running: []Running{{Package: 0, Release: 0, Open: []Open{{0, 0, 90}}}}},
-			{ID: "d3", Criticality: 1, Windows: [7]bool{1: true}}}}
+				Running: []Running{{Package: 0, Release: 0, Open: exposed}}},
+			{ID: "d3", Criticality: 1, Windows: [7]bool{1: true}},
+			{ID: "d4", Criticality: 1, Windows: [7]bool{1: true}, Frozen: []Span{{0, 1}},
+				Running: []Running{{Package: 0, Release: 0, Open: exposed}}}}}
 	newest := newestOutside(in.Packages)
 	cases := []struct {
 		name string
@@ -96,10 +105,11 @@ func TestLegalRefusesEachBrokenRule(t *testing.T) {
 		{"closes the exposure", []Upgrade{{0, 0, 2}}, true},
 		{"leaves a slot free that could close one", nil, false},
 		{"outside the windows", []Upgrade{{1, 0, 2}}, false},
+		{"frozen", []Upgrade{{3, 0, 2}}, false},
 		{"not newer", []Upgrade{{0, 0, 0}}, false},
-		{"not released", []Upgrade{{0, 0, 3}}, false},
+		{"yanked", []Upgrade{{0, 0, 3}}, false},
+		{"not released", []Upgrade{{0, 0, 4}}, false},
 		{"package not run", []Upgrade{{2, 0, 2}}, false},
-		{"more than the slots", []Upgrade{{0, 0, 2}, {2, 0, 2}}, false},
 	}
 	for _, c := range cases {
 		if got := legal(in, newest, c.plan); got != c.want {
@@ -109,5 +119,26 @@ func TestLegalRefusesEachBrokenRule(t *testing.T) {
 	in.Slots = 2
 	if legal(in, newest, []Upgrade{{0, 0, 1}, {0, 0, 2}}) {
 		t.Error("one pair upgraded twice: legal = true, want false")
+	}
+}
+
+func TestLegalCountsSlotsByRelease(t *testing.T) {
+	runs := []Running{{Package: 0, Release: 0}}
+	in := &Input{Slots: 1, Packages: []Package{{Name: "a", Releases: make([]Release, 3)}},
+		Deployments: []Deployment{{ID: "d1", Windows: [7]bool{true}, Running: runs},
+			{ID: "d2", Windows: [7]bool{true}, Running: runs}}}
+	together, apart := []Upgrade{{0, 0, 2}, {1, 0, 2}}, []Upgrade{{0, 0, 2}, {1, 0, 1}}
+	for _, c := range []struct {
+		shared          bool
+		slots           int
+		together, apart bool
+	}{{true, 1, true, false}, {true, 2, true, true}, {false, 1, false, false}, {false, 2, true, true}} {
+		in.Packages[0].Shared, in.Slots = c.shared, c.slots
+		if got := legal(in, newestOutside(in.Packages), together); got != c.together {
+			t.Errorf("shared %v, %d slots, one release: legal = %v", c.shared, c.slots, got)
+		}
+		if got := legal(in, newestOutside(in.Packages), apart); got != c.apart {
+			t.Errorf("shared %v, %d slots, two releases: legal = %v", c.shared, c.slots, got)
+		}
 	}
 }

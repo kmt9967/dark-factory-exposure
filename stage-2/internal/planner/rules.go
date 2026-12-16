@@ -31,19 +31,30 @@ func daysToFix(severity int) int64 {
 	return 180
 }
 
-// inWindow says whether the deployment may be upgraded on day.
-func inWindow(d *Deployment, day int64) bool { return d.Windows[day%7] }
+// openOn says whether the deployment may be upgraded on day: in one of its windows and not frozen.
+func (d *Deployment) openOn(day int64) bool {
+	if !d.Windows[day%7] {
+		return false
+	}
+	for _, f := range d.Frozen {
+		if f.From <= day && day <= f.Until {
+			return false
+		}
+	}
+	return true
+}
 
 // newestOutside returns, for every package and advisory, the newest release outside the
-// advisory, or -1. An upgrade can close an exposure exactly when this is newer than what runs.
+// advisory that a plan may move to, or -1. An upgrade can close an exposure exactly when this is
+// newer than what runs.
 func newestOutside(packages []Package) [][]int {
 	all := make([][]int, len(packages))
 	for p := range packages {
-		newest := make([]int, len(packages[p].Advisories))
+		newest, releases := make([]int, len(packages[p].Advisories)), packages[p].Releases
 		for a := range newest {
 			inside := packages[p].Advisories[a].Inside
-			i := len(packages[p].Releases) - 1
-			for i >= 0 && inside[i] {
+			i := len(releases) - 1
+			for i >= 0 && (inside[i] || releases[i].Yanked) {
 				i--
 			}
 			newest[a] = i
@@ -53,11 +64,37 @@ func newestOutside(packages []Package) [][]int {
 	return all
 }
 
-// legal checks a plan against rules 3 and 4 of specification §1.
-func legal(in *Input, newest [][]int, plan []Upgrade) bool {
-	if len(plan) > in.Slots {
-		return false
+// slotCount counts the slots a growing plan takes: one for every release of a shared package
+// on it, and one for every upgrade of any other package.
+type slotCount struct {
+	packages []Package
+	used     int
+	shared   map[[2]int]bool // the package and release of each shared slot
+}
+
+func countSlots(packages []Package) *slotCount {
+	return &slotCount{packages: packages, shared: map[[2]int]bool{}}
+}
+
+// cost is how many more slots moving one more deployment to the release takes.
+func (c *slotCount) cost(pkg, release int) int {
+	if c.shared[[2]int{pkg, release}] {
+		return 0
 	}
+	return 1
+}
+
+func (c *slotCount) add(pkg, release int) {
+	c.used += c.cost(pkg, release)
+	if c.packages[pkg].Shared {
+		c.shared[[2]int{pkg, release}] = true
+	}
+}
+
+// legal checks a plan against rules 3 and 4 of specification §1, with slots counted as in
+// "Plans" of stage 2.
+func legal(in *Input, newest [][]int, plan []Upgrade) bool {
+	slots := countSlots(in.Packages)
 	planned := make(map[[2]int]int, len(plan))
 	for _, u := range plan {
 		pair := [2]int{u.Deployment, u.Package}
@@ -65,21 +102,26 @@ func legal(in *Input, newest [][]int, plan []Upgrade) bool {
 			return false
 		}
 		planned[pair] = u.Release
+		slots.add(u.Package, u.Release)
+	}
+	if slots.used > in.Slots {
+		return false
 	}
 	found := 0
 	for d := range in.Deployments {
 		deployment := &in.Deployments[d]
-		open := inWindow(deployment, in.Day)
+		open := deployment.openOn(in.Day)
 		for r := range deployment.Running {
 			running := &deployment.Running[r]
 			target, taken := planned[[2]int{d, running.Package}]
 			if taken {
-				if !open || target <= running.Release ||
-					target >= len(in.Packages[running.Package].Releases) {
+				releases := in.Packages[running.Package].Releases
+				if !open || target <= running.Release || target >= len(releases) ||
+					releases[target].Yanked {
 					return false
 				}
 				found++
-			} else if open && len(plan) < in.Slots && closable(running, newest[running.Package]) {
+			} else if open && slots.used < in.Slots && closable(running, newest[running.Package]) {
 				return false // a free slot could have closed an exposure
 			}
 		}

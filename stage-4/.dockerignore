@@ -1,0 +1,6 @@
+# Only what the build needs.
+*
+!go.mod
+!cmd
+!internal
+**/*_test.go

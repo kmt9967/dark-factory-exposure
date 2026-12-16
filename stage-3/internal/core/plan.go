@@ -138,6 +138,7 @@ func (p *pkg) plannerView() *rules.Package {
 		for _, q := range r.requires {
 			p.requireCells = append(p.requireCells, rules.Requirement{
 				Package: q.pkg.index, From: q.inside.from, To: q.inside.to,
+				Capped: q.wants.Fixed != nil,
 			})
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"exposure/internal/rules"
 	"exposure/internal/wire"
 )
 
@@ -72,6 +73,37 @@ func TestPackagesInACircleAreNotTopLevel(t *testing.T) {
 		g.scanAll("d1", day, "wren a 1.0.0", "wren b 1.0.0", "wren libz 1.0.0", c.runs)
 		if got := g.exposures(); fmt.Sprint(got[0].Via) != c.want {
 			t.Errorf("with %s: via %v, want %s", c.runs, got[0].Via, c.want)
+		}
+	}
+}
+
+// The planner sees a range as the releases in it, which shift as others arrive, and learns
+// whether later ones may fall outside.
+func TestPlannerSeesWhichReleasesMeetARequirement(t *testing.T) {
+	g := newRig(t)
+	g.want(g.releaseRequiring("app", "1.0.0", 0, libzIn("1.1.0", "2.0.0")), 201, "")
+	g.want(g.releaseRequiring("app", "2.0.0", 0, `{"package":"libz","range":{"introduced":"1.1.0","fixed":null}}`), 201, "")
+	for _, c := range []struct {
+		pkg, version string // released before the planner is asked
+		libz         int    // its index then
+		capped, open [2]int // From and To
+	}{
+		{"app", "3.0.0", 1, [2]int{0, 0}, [2]int{0, 0}},
+		{"libz", "1.1.0", 1, [2]int{0, 1}, [2]int{0, 1}},
+		{"libz", "1.0.0", 1, [2]int{1, 2}, [2]int{1, 2}},
+		{"libz", "2.0.0", 1, [2]int{1, 2}, [2]int{1, 3}},
+		{"aaa", "1.0.0", 2, [2]int{1, 2}, [2]int{1, 3}},
+		{"libz", "1.5.0", 2, [2]int{1, 3}, [2]int{1, 4}},
+	} {
+		g.want(g.releaseRequiring(c.pkg, c.version, 0, ""), 201, "")
+		app := g.s.state.plannerInput(0, 1).Packages[c.libz-1]
+		for i, want := range []rules.Requirement{
+			{Package: c.libz, From: c.capped[0], To: c.capped[1], Capped: true},
+			{Package: c.libz, From: c.open[0], To: c.open[1]},
+		} {
+			if got := app.Releases[i].Requires; len(got) != 1 || got[0] != want {
+				t.Errorf("after %s %s: %+v, want %+v", c.pkg, c.version, got, want)
+			}
 		}
 	}
 }

@@ -51,7 +51,7 @@ func Settle(in *Input, proposed []Upgrade) (plan []Upgrade, faults []string) {
 			d.Add([]Upgrade{u}) // one by one: each deployment has been judged as a whole
 		}
 	} else {
-		for _, set := range d.linked(deployments, kept) {
+		for _, set := range d.linked(kept) {
 			if d.Cost(set) <= d.Free() {
 				d.Add(set)
 				continue
@@ -91,29 +91,28 @@ func (d *Draft) slotsFor(upgrades []Upgrade) int {
 	return slots
 }
 
-// linked splits the plan into the parts that can be added one without the other: the upgrades
-// of one deployment that requirements tie together.
-func (d *Draft) linked(deployments []int, plan []Upgrade) (sets [][]Upgrade) {
-	of := make([][]Upgrade, len(d.m.in.Deployments))
-	for _, u := range plan {
-		of[u.Deployment] = append(of[u.Deployment], u)
+// linked splits the plan into the parts that can be added one without the other, the upgrades
+// of one deployment that requirements tie together, in the order in which each part begins.
+func (d *Draft) linked(plan []Upgrade) (sets [][]Upgrade) {
+	of := make([][]int, len(d.m.in.Deployments)) // places in the plan
+	for i, u := range plan {
+		of[u.Deployment] = append(of[u.Deployment], i)
 	}
-	for _, deployment := range deployments {
-		rest := of[deployment]
-		for len(rest) > 0 {
-			set := []Upgrade{rest[0]}
-			rest = rest[1:]
-			for i := 0; i < len(set); i++ {
-				for j := 0; j < len(rest); j++ {
-					if slices.Contains(d.m.links[set[i].Package], rest[j].Package) {
-						set = append(set, rest[j])
-						rest = slices.Delete(rest, j, j+1)
-						j--
-					}
+	placed := make([]bool, len(plan))
+	for i, u := range plan {
+		if placed[i] {
+			continue
+		}
+		set := []Upgrade{u}
+		placed[i] = true
+		for k := 0; k < len(set); k++ {
+			for _, j := range of[u.Deployment] {
+				if !placed[j] && slices.Contains(d.m.links[set[k].Package], plan[j].Package) {
+					set, placed[j] = append(set, plan[j]), true
 				}
 			}
-			sets = append(sets, set)
 		}
+		sets = append(sets, set)
 	}
 	return sets
 }

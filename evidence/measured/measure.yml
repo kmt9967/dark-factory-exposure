@@ -1,0 +1,29 @@
+name: measure
+on: { push: { branches: [measure] } }
+permissions: { contents: read }
+jobs:
+  play:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { job: [score-1, score-2, score-3, score-4, film] } }
+    env: { DOCKER_CONFIG: /tmp/docker-anonymous }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: |
+          git clone -q https://github.com/band-ai/starfield-buildathon-2026 kit && git -C kit checkout -q 4c87496
+          python -m pip install -q -r kit/harness/requirements.txt
+          mkdir -p $DOCKER_CONFIG out; git clone -q result.bundle clone; git -C clone log -1 --format='%H %s'
+          J=${{ matrix.job }}; N=4; case $J in score-*) N=${J#score-};; *) python -m playwright install --with-deps chromium >/dev/null;; esac
+          cp -r clone/stage-4 base; sed -i 's/plan: planner.Plan/plan: rules.Starting/' base/internal/core/service.go
+          grep -q '"exposure/internal/rules"' base/internal/core/service.go && sed -i '/"exposure\/internal\/planner"/d' base/internal/core/service.go || sed -i 's#"exposure/internal/planner"#"exposure/internal/rules"#' base/internal/core/service.go
+          diff clone/stage-4/internal/core/service.go base/internal/core/service.go || true
+          docker build -q -t mine clone/stage-$N; docker build -q -t base base
+          docker run -d --cpus 2 --memory 3g -p 8080:8080 mine; docker run -d --cpus 2 --memory 3g -p 8081:8080 base; sleep 4
+          curl -s localhost:8080/health; curl -s localhost:8081/health; echo
+          cd kit/challenges/exposure/test
+          R=$GITHUB_WORKSPACE; if [ $J = film ]; then python $R/measure/film.py $R/out; else python $R/measure/score.py $N http://127.0.0.1:8080 http://127.0.0.1:8081 $R/out/$J.json; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.job }}", path: out, retention-days: 14 }

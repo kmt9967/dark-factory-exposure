@@ -1,0 +1,199 @@
+1
+00:00:00,800 --> 00:00:02,932
+This is the only message we sent.
+
+2
+00:00:03,152 --> 00:00:06,990
+Eleven hours later, five AI agents had planned, built,
+
+3
+00:00:06,990 --> 00:00:12,074
+tested and argued their way through four versions of a working product.
+
+4
+00:00:12,294 --> 00:00:14,241
+Nobody wrote to them in between.
+
+5
+00:00:15,511 --> 00:00:19,629
+This is our entry for the Dark Factory Hackathon: five seats,
+
+6
+00:00:19,629 --> 00:00:21,079
+in one BAND room.
+
+7
+00:00:22,149 --> 00:00:26,999
+Lead plans, hands out the work, and decides. It never writes product code.
+
+8
+00:00:27,219 --> 00:00:29,937
+Core Builder owns the rules and the data.
+
+9
+00:00:29,937 --> 00:00:32,895
+Surface Builder owns everything people see.
+
+10
+00:00:33,115 --> 00:00:37,173
+Optimizer makes the product's decisions better, and measures them.
+
+11
+00:00:37,393 --> 00:00:42,243
+And Gatekeeper builds nothing. It writes its own tests from the specification,
+
+12
+00:00:42,243 --> 00:00:44,433
+and takes nobody's word for it.
+
+13
+00:00:45,403 --> 00:00:49,525
+Here is a handoff. Lead gives every seat the full specification,
+
+14
+00:00:49,525 --> 00:00:51,221
+and the files it owns.
+
+15
+00:00:51,441 --> 00:00:55,774
+Two minutes later, Gatekeeper says Lead has read one rule wrongly.
+
+16
+00:00:55,994 --> 00:01:00,779
+Lead answers: you are right. It changes the plan, and tells Core Builder.
+
+17
+00:01:02,049 --> 00:01:04,561
+The product they built is called Exposure.
+
+18
+00:01:04,781 --> 00:01:08,653
+It tells a company which of its software has a known security hole,
+
+19
+00:01:08,653 --> 00:01:10,791
+and which upgrades to make today.
+
+20
+00:01:11,011 --> 00:01:15,391
+On the left is the simple plan from the specification. On the right,
+
+21
+00:01:15,391 --> 00:01:19,890
+the same company on the same days, with the plans our factory wrote.
+
+22
+00:01:20,110 --> 00:01:21,119
+By day sixty,
+
+23
+00:01:21,119 --> 00:01:24,444
+the simple plan leaves three hundred and ninety-four
+
+24
+00:01:24,444 --> 00:01:26,997
+holes that attackers are already using.
+
+25
+00:01:26,997 --> 00:01:28,779
+Ours leaves eighty-four.
+
+26
+00:01:30,799 --> 00:01:33,263
+The best moment of the run is a mistake.
+
+27
+00:01:33,483 --> 00:01:38,126
+At thirteen minutes past ten in the evening, Gatekeeper accepts stage three.
+
+28
+00:01:38,346 --> 00:01:41,951
+Seconds later, Core Builder writes: please don't ship it.
+
+29
+00:01:41,951 --> 00:01:46,799
+With few upgrades to plan, it takes more than two seconds. The limit is one.
+
+30
+00:01:47,019 --> 00:01:50,669
+Gatekeeper measures again, and gets almost three and a half.
+
+31
+00:01:50,889 --> 00:01:55,342
+It writes: I withdraw my accept. And it says why it missed the fault.
+
+32
+00:01:55,342 --> 00:01:58,939
+All its load tests had asked for a thousand upgrades.
+
+33
+00:01:59,159 --> 00:02:03,763
+Thirty-four minutes later, the repaired version is tested and accepted.
+
+34
+00:02:03,763 --> 00:02:06,952
+The same plan now takes a quarter of a second.
+
+35
+00:02:08,422 --> 00:02:10,502
+All four stages were accepted.
+
+36
+00:02:10,502 --> 00:02:14,602
+Afterwards we ran the official sample checks from a fresh copy,
+
+37
+00:02:14,602 --> 00:02:16,251
+and every one passed.
+
+38
+00:02:16,471 --> 00:02:21,065
+Then we played thirty-two new simulated quarters that no seat had seen.
+
+39
+00:02:21,065 --> 00:02:22,899
+Not one rule was broken.
+
+40
+00:02:23,119 --> 00:02:24,683
+In the last two stages,
+
+41
+00:02:24,683 --> 00:02:28,915
+the plans removed about three quarters of the simple plan's losses.
+
+42
+00:02:29,985 --> 00:02:34,109
+The run took eleven hours and eighteen minutes. At list prices,
+
+43
+00:02:34,109 --> 00:02:38,416
+the model use is worth about a hundred and thirty-eight dollars.
+
+44
+00:02:38,636 --> 00:02:41,498
+It is not perfect. At the very largest size,
+
+45
+00:02:41,498 --> 00:02:46,389
+fifty different plans at the same moment can still take up to three seconds.
+
+46
+00:02:46,609 --> 00:02:50,828
+And we lost two earlier runs, because the machine under them stopped.
+
+47
+00:02:50,828 --> 00:02:53,548
+Each time, we started again from nothing.
+
+48
+00:02:54,518 --> 00:02:57,805
+The seats' instructions never mention this product.
+
+49
+00:02:57,805 --> 00:03:02,049
+Give them another specification, and the factory can start again.
+
+50
+00:03:02,269 --> 00:03:06,257
+The code, the instructions and the whole conversation are public.

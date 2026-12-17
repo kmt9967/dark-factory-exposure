@@ -1,0 +1,24 @@
+{
+  "workspace": "/home/vscode/factory",
+  "sessions": 5,
+  "models": {
+    "claude-opus-5-5": {
+      "input": 2148,
+      "cache_write": 4878123,
+      "cache_read": 210021841,
+      "output": 1183388,
+      "first": "2026-12-16T13:28:16.131Z",
+      "last": "2026-12-17T00:46:40.332Z",
+      "sessions": 3
+    },
+    "claude-sonnet-5-5": {
+      "input": 2094,
+      "cache_write": 4619559,
+      "cache_read": 227344520,
+      "output": 1329433,
+      "first": "2026-12-16T13:32:56.480Z",
+      "last": "2026-12-17T00:45:50.701Z",
+      "sessions": 2
+    }
+  }
+}

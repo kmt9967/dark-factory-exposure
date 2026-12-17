@@ -1,0 +1,72 @@
+<!doctype html><meta charset="utf-8"><style>
+@font-face{font-family:B;src:url(file:///C:/Windows/Fonts/bahnschrift.ttf);font-weight:300 700}
+*{box-sizing:border-box;margin:0}body{width:1920px;height:1080px;overflow:hidden;background:#101418;color:#eef1ee;font-family:B,sans-serif;position:relative}
+.s{position:absolute;inset:0;display:none}#cap{position:absolute;left:0;right:0;top:962px;text-align:center;font-size:40px;line-height:1.2;color:#fff;z-index:9}
+.dim{color:#9aa6ab}.p{position:absolute;left:64px;top:56px;width:1330px;height:872px;overflow:hidden;border-radius:6px;background:#f6fbf6}
+.p img{position:absolute;transform-origin:0 0}.hl{position:absolute;border:5px solid;border-radius:8px;box-shadow:0 0 0 3000px rgba(16,20,24,.42)}
+.side{position:absolute;left:1442px;top:56px;width:420px}.clock{font-size:76px;font-weight:300;font-variant-numeric:tabular-nums;letter-spacing:-1px}
+.who{font-size:44px;font-weight:600;margin-top:40px}.gist{font-size:40px;line-height:1.28;margin-top:14px;font-weight:350}
+.msg{position:absolute;left:200px;top:120px;width:1520px;font-size:33px;line-height:1.42}.msg b{font-size:38px}
+h1{position:absolute;left:150px;font-weight:600;letter-spacing:-2px}
+.row{position:absolute;left:150px;width:1620px;height:148px;display:flex;align-items:center;gap:36px}.row i{width:14px;height:108px;border-radius:4px}.row b{font-size:58px;width:470px;font-weight:600}.row span{font-size:36px;width:640px;line-height:1.25}.row em{font-style:normal;font-size:28px;color:#9aa6ab;white-space:nowrap}
+.lab{position:absolute;font-size:38px;font-weight:500}
+table{position:absolute;left:150px;top:150px;border-collapse:collapse;font-size:44px}td{padding:20px 60px 20px 0;vertical-align:middle}td:first-child{font-weight:600}
+.bar{height:44px;background:#4fb3f0;border-radius:0 5px 5px 0;display:inline-block;vertical-align:middle}
+.big{position:absolute;font-size:150px;font-weight:300;letter-spacing:-4px;line-height:1}.big small{display:block;font-size:36px;letter-spacing:0;margin-top:12px;font-weight:400;color:#9aa6ab}
+</style><body>
+<div class=s id=hookA><div class=msg id=msg></div></div>
+<div class=s id=hookB><img id=lapse style="position:absolute;left:64px;top:56px;width:1480px;border-radius:6px"><div class=side style="left:1590px;width:300px"><div class=clock id=lclock style="font-size:92px"></div><div class="gist dim" id=lday></div></div></div>
+<div class=s id=title><h1 style="top:270px;font-size:170px">Dark Factory</h1><div class=lab style="left:156px;top:500px;font-size:60px;font-weight:350">One message in. Four working versions out.</div><div class="lab dim" style="left:156px;top:640px;font-size:38px;font-weight:350">Team Teqprotech, for the Dark Factory Hackathon on Starfield Labs</div></div>
+<div class=s id=seats></div>
+<div class=s id=room><div class=p><img id=rimg><div class=hl id=hl></div></div><div class=side><div class=clock id=rclock></div><div class=dim style="font-size:30px" id=rdate></div><div class=who id=who></div><div class=gist id=gist></div></div></div>
+<div class=s id=dashA><img id=dfull style="position:absolute;left:160px;top:40px;width:1600px;border-radius:6px"></div>
+<div class=s id=dashB>
+ <div class=lab style="left:64px;top:38px">The simple plan</div><div class=lab style="left:984px;top:38px">The factory's plan</div><div class="lab" id=dday style="left:1620px;top:24px;width:236px;text-align:right;font-size:58px;font-weight:300;font-variant-numeric:tabular-nums"></div>
+ <div class=p style="left:64px;top:100px;width:872px;height:330px"><img id=dl></div><div class=p style="left:984px;top:100px;width:872px;height:330px"><img id=dr></div>
+ <svg id=ch style="position:absolute;left:64px;top:450px" width=1792 height=490></svg></div>
+<div class=s id=res></div><div class=s id=costA></div><div class=s id=costB></div>
+<div class=s id=costC><div class=p style="left:150px;top:150px;width:760px;height:620px"><img id=lost></div><div class=lab style="left:990px;top:190px;width:800px;font-size:48px;line-height:1.3;font-weight:350"><b style="font-weight:600">Two runs lost</b><br><br>1. The cloud machine reached its 12-hour limit.<br><br>2. The laptop that kept it awake ran out of battery.<br><br><span class=dim>Each start: new room, empty repository, empty memory.</span></div></div>
+<div class=s id=close><h1 style="top:230px;font-size:92px;letter-spacing:-1px">Same seats, next specification.</h1><div class=lab style="left:154px;top:430px;font-size:54px;font-weight:350;line-height:1.5">github.com/kmt9967/dark-factory-exposure<br><span class=dim style="font-size:36px">Code, instructions, every message, token counts and verdicts</span></div><div class="lab dim" style="left:154px;top:800px;font-size:28px;font-weight:350;line-height:1.5">Team Teqprotech. Narration is a synthetic voice (Kokoro). This video and the factory's instructions were prepared with Claude.</div></div>
+<div id=cap></div>
+<script>
+const $=i=>document.getElementById(i),C={Lead:'#4fb3f0','Core Builder':'#f27c93','Surface Builder':'#4fd06b',Optimizer:'#d6c81e',Gatekeeper:'#db7af0'};
+let T,CAP,D,Q={},IM={};const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),ez=x=>{x=cl(x);return x*x*(3-2*x)},pad=n=>String(n).padStart(2,'0');
+$('msg').innerHTML=`<b style="color:#fff">Talal Khawaja</b> <span class=dim>&nbsp;16 December 2026, 13:28:05 UTC</span><br><br>You are the lead seat for our factory. Build all four stages, coordinating the other seats and keeping every stage in its own complete, buildable folder.<br><br><span class=dim>Seats, workspace, track, result repository: …</span><br><br>Build each stage from its own spec, starting from the previous stage's code. Do not open a later stage's spec, or its test folder, until the stage before it is complete, and do not change a stage folder once the next spec is open. Include the complete spec in every handoff.<br><br><span class=dim>Folders and the check command: …</span><br><br>Run one harness check at a time. Work that does not depend on each other runs in parallel.`;
+$('seats').innerHTML=[['Lead','Plans, hands out, decides','Opus 5.5'],['Core Builder','Rules, data, speed','Opus 5.5'],['Surface Builder','Everything people see or run','Sonnet 5.5'],['Optimizer','Better decisions, measured','Opus 5.5'],['Gatekeeper','Own tests, own verdict','Sonnet 5.5']].map(([n,d,m],i)=>`<div class=row id=seat${i} style="top:${86+i*166}px"><i style="background:${C[n]}"></i><b>${n}</b><span>${d}</span><em>Claude Code, ${m}</em></div>`).join('');
+const ST=[['Stage 1','3 h 17 min','8 of 8',57.5],['Stage 2','3 h 22 min','12 of 12',63.4],['Stage 3','2 h 40 min','6 of 6',76.5],['Stage 4','1 h 58 min','6 of 6',75.0]];
+$('res').innerHTML=`<table><tr class=dim style="font-size:30px"><td></td><td>Time</td><td>Official sample checks</td><td id=rh>Losses removed, 32 new quarters</td></tr>${ST.map((r,i)=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td style="width:760px"><span class=bar id=b${i}></span> <span id=n${i} style="margin-left:12px;font-variant-numeric:tabular-nums"></span></td></tr>`).join('')}</table><div class="lab dim" id=rn style="left:150px;top:760px;font-size:32px;font-weight:350;width:1600px;line-height:1.4">0% is the simple plan from the specification, 100% would be no risk at all.<br>Measured by us after the run. The judges use their own quarters.</div>`;
+$('costA').innerHTML=`<div class=big style="left:150px;top:170px">11 h 18 min<small>from the message to the final report</small></div><div class=big id=usd style="left:1080px;top:170px">$138<small>of model use at list prices, paid by an existing subscription</small></div><div class=big style="left:150px;top:540px;font-size:110px">255<small>messages: 1 from us, 254 between the seats</small></div><div class=big style="left:1080px;top:540px;font-size:110px">96<small>commits, all by the seats</small></div>`;
+$('costB').innerHTML=`<div class=big style="left:150px;top:200px">up to 3.1 s<small style="font-size:44px;line-height:1.35;margin-top:30px;color:#eef1ee">for 50 plans at the same moment, each with a different size,<br>on 54,000 or more open exposures. The limit is 1 second.</small></div><div class="lab dim" style="left:156px;top:640px;font-weight:350;line-height:1.5;width:1500px">Gatekeeper found this, the team wrote it down, and the README lists it with the other known limits.</div>`;
+const img=(e,src)=>{if(e.dataset.s!==src){e.dataset.s=src;e.src=src}};
+function room(src,y,x=448,w=726){const k=1330/w;img($('rimg'),src);$('rimg').style.cssText=`width:${1440*k}px;left:${-x*k}px;top:${-y*k}px`;room.k=k;room.x=x;room.y=y}
+function hl(c,y0,y1,a){const k=room.k,h=$('hl');h.style.cssText=`left:8px;width:1308px;top:${(y0-5-room.y)*k}px;height:${(y1-y0+7)*k}px;border-color:${c};opacity:${a}`}
+function say(clock,who,gist,date='16 December, UTC'){$('rclock').textContent=clock;$('rdate').textContent=date;$('who').textContent=who;$('who').style.color=C[who];$('gist').textContent=gist}
+const cue=(s,i)=>Q[s].cues[i]??{t0:1e9,t1:1e9};
+function show(id){for(const e of document.querySelectorAll('.s'))e.style.display=e.id===id?'block':'none'}
+function chart(day){const W=1792,H=490,L=0,B=46,P=D.planner,S=D.starting,m=4.2e6,x=d=>L+d/60*(W-300),y=v=>H-B-v/m*(H-B-30);
+ const path=(R)=>R.slice(0,Math.floor(day)+1).map((r,i)=>`${i?'L':'M'}${x(r.day)},${y(r.risk)}`).join(''),di=Math.floor(day);
+ $('ch').innerHTML=`<line x1=0 x2=${W-300} y1=${H-B} y2=${H-B} stroke="#4a555b"/>${[0,15,30,45,60].map(d=>`<text x=${x(d)} y=${H-8} fill="#9aa6ab" font-size=26 font-family=B text-anchor=${d?'middle':'start'}>day ${d}</text>`).join('')}<text x=0 y=28 fill="#9aa6ab" font-size=28 font-family=B>Risk left open each day, same simulated fleet of 200 systems</text><path d="${path(S)}" fill=none stroke="#f0a24f" stroke-width=6 /><path d="${path(P)}" fill=none stroke="#4fb3f0" stroke-width=6 /><text x=${x(di)+16} y=${y(S[di].risk)+10} fill="#f0a24f" font-size=34 font-family=B>simple plan</text><text x=${x(di)+16} y=${y(P[di].risk)+10} fill="#4fb3f0" font-size=34 font-family=B>the factory's plan</text>`}
+window.init=async()=>{T=window.TL;CAP=window.CP;D=window.DD;for(const s of T.scenes)Q[s.id]=s;
+ const L=[];for(let i=0;i<408;i++)L.push(`lapse2/${String(i).padStart(3,'0')}.jpg`);for(let i=0;i<=60;i++)L.push(`dash/planner-${pad(i)}.jpg`,`dash/starting-${pad(i)}.jpg`);
+ for(const n of [60,66,68,70,72,95,97])L.push(`room/a-${String(n).padStart(3,'0')}.jpg`);L.push('room/c-052.jpg','room/c-060.jpg','room/c-063.jpg','room/e-028.jpg','room/final.png');
+ await Promise.all(L.map(async s=>{const i=new Image();i.src=s;await i.decode();IM[s]=i}));await document.fonts.load('40px B');await document.fonts.ready};
+window.render=async t=>{const c=CAP.find(c=>t>=c.t0&&t<c.t1);$('cap').textContent=c?c.text:'';
+ const s=T.scenes.find(s=>t<s.end)??T.scenes.at(-1),u=t-s.start;let key=$('cap').textContent+s.id;
+ if(s.id==='hook'){const b=cue('hook',1).t0-.15;if(t<b){show('hookA')}else{show('hookB');const f=cl((t-b)/(s.end-.6-b)),i=Math.min(407,Math.floor(f*407));img($('lapse'),`lapse2/${String(i).padStart(3,'0')}.jpg`);const m=13*60+28+Math.round(i/407*678);$('lclock').textContent=`${pad(Math.floor(m/60)%24)}:${pad(m%60)}`;$('lday').textContent=m>=1440?'17 December, UTC':'16 December, UTC';key+=i}}
+ else if(s.id==='title')show('title');
+ else if(s.id==='seats'){show('seats');const at=[cue('seats',0).t0,cue('seats',1).t0,cue('seats',1).t0+(cue('seats',1).t1-cue('seats',1).t0)*.44,cue('seats',2).t0,cue('seats',3).t0+.2];at.forEach((a,i)=>{const on=t>=a&&(i===4||t<at[i+1]);const o=t<a-.1?.28:on?1:.62;$('seat'+i).style.opacity=o;key+=o})}
+ else if(s.id==='handoff'){show('room');if(t<cue('handoff',1).t0-.1){const f=(t-s.start)/(cue('handoff',1).t0-s.start),n=f<.45?68:72;room(`room/a-0${n}.jpg`,n===72?96:70);hl('#4fb3f0',n===68?200:366,n===68?580:552,n===72?1:0);say('13:32','Lead',n===68?'Plan, files and owners for each seat':'All four seats have the full specification');key+=n}
+  else if(t<cue('handoff',2).t0-.1){room('room/a-095.jpg',70);hl(C.Gatekeeper,297,497,1);say('13:34:23','Gatekeeper','"One reading I hold differently"');key+='g'}else{room('room/a-097.jpg',70);hl(C.Lead,281,372,1);say('13:34','Lead','"You are right, and I am changing decision 1"');key+='l'}}
+ else if(s.id==='product'){const b=cue('product',2).t0-.15;if(t<b){show('dashA');img($('dfull'),'dash/planner-60.jpg')}else{show('dashB');const day=Math.floor(60*cl((t-b-.3)/(cue('product',3).t0+1.2-b)));img($('dl'),`dash/starting-${pad(day)}.jpg`);img($('dr'),`dash/planner-${pad(day)}.jpg`);for(const e of ['dl','dr'])$(e).style.cssText=`width:1920px;left:-80px;top:-118px`;$('dday').textContent='day '+day;chart(day);key+=day}}
+ else if(s.id==='caught'){show('room');const a=i=>cue('caught',i).t0-.1;
+  if(t<a(1)){room('room/c-052.jpg',70);hl('#fff',0,0,0);$('hl').style.opacity=0;say('22:13','Gatekeeper','');key+=1}
+  else if(t<a(2)){room('room/c-052.jpg',70);hl(C.Gatekeeper,166,254,1);say('22:13:17','Gatekeeper','Accepts stage 3');key+=2}
+  else if(t<a(3)){room('room/c-060.jpg',70);hl(C['Core Builder'],282,370,1);say('22:13:24','Core Builder','"Please don\'t ship"');key+=3}
+  else if(t<a(3)+1.5){room('room/c-060.jpg',70);hl(C.Gatekeeper,486,572,1);say('22:13:29','Gatekeeper','Measures it again');key+=4}
+  else if(t<a(5)){room('room/c-063.jpg',100);hl(C.Gatekeeper,452,560,1);say('22:14:01','Gatekeeper',t<a(4)?'3.45 seconds. The limit is 1':'"I withdraw my ACCEPT"');key+=t<a(4)?5:6}
+  else{room('room/e-028.jpg',70);hl(C.Gatekeeper,236,360,1);say('22:47:15','Gatekeeper','Accepts the repaired version: 0.26 s at most');key+=7}}
+ else if(s.id==='results'){show('res');const f=ez((t-cue('results',2).t0+.1)/2.2),v=t>=cue('results',1).t0-.1;$('rh').style.opacity=$('rn').style.opacity=v?1:0;ST.forEach((r,i)=>{$('b'+i).style.width=r[3]/100*560*f+'px';$('b'+i).style.background=i>1?'#4fb3f0':'#3a6d8f';$('n'+i).textContent=f>0?(r[3]*f).toFixed(1)+'%':''});key+=f.toFixed(3)+v}
+ else if(s.id==='cost'){if(t<cue('cost',1).t0-.1){show('costA');$('usd').style.opacity=t>cue('cost',0).t0+(cue('cost',0).t1-cue('cost',0).t0)*.4?1:.0;key+=$('usd').style.opacity}else if(t<cue('cost',2).t0-.1){show('costB');key+='b'}else{show('costC');img($('lost'),'room/final.png');const k=760/262;$('lost').style.cssText=`width:${1440*k}px;left:${-176*k}px;top:${-70*k}px`;key+='c'}}
+ else show('close');
+ await Promise.all([...document.images].filter(i=>i.src&&!i.complete).map(i=>i.decode().catch(()=>{})));return key};
+</script>

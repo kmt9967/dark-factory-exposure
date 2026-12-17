@@ -1,0 +1,98 @@
+[
+ {
+  "stage": 3,
+  "seed": 90210300,
+  "profile": "standard",
+  "start": 171802520,
+  "start_slowest": 0.094,
+  "start_seconds": 26,
+  "mine": 72093351,
+  "mine_slowest": 0.08,
+  "mine_seconds": 24,
+  "score": 58.0
+ },
+ {
+  "stage": 3,
+  "seed": 90210301,
+  "profile": "shared",
+  "start": 251516918,
+  "start_slowest": 0.062,
+  "start_seconds": 29,
+  "mine": 43053002,
+  "mine_slowest": 0.074,
+  "mine_seconds": 25,
+  "score": 82.9
+ },
+ {
+  "stage": 3,
+  "seed": 90210302,
+  "profile": "staggered",
+  "start": 350101974,
+  "start_slowest": 0.006,
+  "start_seconds": 32,
+  "mine": 47092743,
+  "mine_slowest": 0.084,
+  "mine_seconds": 27,
+  "score": 86.5
+ },
+ {
+  "stage": 3,
+  "seed": 90210303,
+  "profile": "standard",
+  "start": 149227918,
+  "start_slowest": 0.006,
+  "start_seconds": 27,
+  "mine": 45225748,
+  "mine_slowest": 0.024,
+  "mine_seconds": 25,
+  "score": 69.7
+ },
+ {
+  "stage": 3,
+  "seed": 90210304,
+  "profile": "shared",
+  "start": 399879928,
+  "start_slowest": 0.006,
+  "start_seconds": 30,
+  "mine": 80703718,
+  "mine_slowest": 0.044,
+  "mine_seconds": 26,
+  "score": 79.8
+ },
+ {
+  "stage": 3,
+  "seed": 90210305,
+  "profile": "staggered",
+  "start": 395638232,
+  "start_slowest": 0.116,
+  "start_seconds": 28,
+  "mine": 77851165,
+  "mine_slowest": 0.058,
+  "mine_seconds": 24,
+  "score": 80.3
+ },
+ {
+  "stage": 3,
+  "seed": 90210306,
+  "profile": "standard",
+  "start": 237815276,
+  "start_slowest": 0.111,
+  "start_seconds": 28,
+  "mine": 61242793,
+  "mine_slowest": 0.059,
+  "mine_seconds": 25,
+  "score": 74.2
+ },
+ {
+  "stage": 3,
+  "seed": 90210307,
+  "profile": "shared",
+  "start": 359190634,
+  "start_slowest": 0.007,
+  "start_seconds": 31,
+  "mine": 70982309,
+  "mine_slowest": 0.063,
+  "mine_seconds": 26,
+  "score": 80.2
+ }
+]

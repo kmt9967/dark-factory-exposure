@@ -1,0 +1,40 @@
+[
+["hook",[
+ ["This is the only message we sent.",""],
+ ["Eleven hours later, five AI agents had planned, built, tested and argued their way through four versions of a working product.",""],
+ ["Nobody wrote to them in between.",""]]],
+["title",[
+ ["This is our entry for the Dark Factory Hackathon: five seats, in one BAND room.","This is our entry for the Dark Factory Hackathon: five seats, in one band room."]]],
+["seats",[
+ ["Lead plans, hands out the work, and decides. It never writes product code.",""],
+ ["Core Builder owns the rules and the data. Surface Builder owns everything people see.",""],
+ ["Optimizer makes the product's decisions better, and measures them.",""],
+ ["And Gatekeeper builds nothing. It writes its own tests from the specification, and takes nobody's word for it.",""]]],
+["handoff",[
+ ["Here is a handoff. Lead gives every seat the full specification, and the files it owns.",""],
+ ["Two minutes later, Gatekeeper says Lead has read one rule wrongly.",""],
+ ["Lead answers: you are right. It changes the plan, and tells Core Builder.",""]]],
+["product",[
+ ["The product they built is called Exposure.",""],
+ ["It tells a company which of its software has a known security hole, and which upgrades to make today.",""],
+ ["On the left is the simple plan from the specification. On the right, the same company on the same days, with the plans our factory wrote.",""],
+ ["By day sixty, the simple plan leaves three hundred and ninety-four holes that attackers are already using. Ours leaves eighty-four.",""]]],
+["caught",[
+ ["The best moment of the run is a mistake.",""],
+ ["At thirteen minutes past ten in the evening, Gatekeeper accepts stage three.",""],
+ ["Seconds later, Core Builder writes: please don't ship it. With few upgrades to plan, it takes more than two seconds. The limit is one.",""],
+ ["Gatekeeper measures again, and gets almost three and a half.",""],
+ ["It writes: I withdraw my accept. And it says why it missed the fault. All its load tests had asked for a thousand upgrades.",""],
+ ["Thirty-four minutes later, the repaired version is tested and accepted. The same plan now takes a quarter of a second.",""]]],
+["results",[
+ ["All four stages were accepted. Afterwards we ran the official sample checks from a fresh copy, and every one passed.",""],
+ ["Then we played thirty-two new simulated quarters that no seat had seen. Not one rule was broken.",""],
+ ["In the last two stages, the plans removed about three quarters of the simple plan's losses.",""]]],
+["cost",[
+ ["The run took eleven hours and eighteen minutes. At list prices, the model use is worth about a hundred and thirty-eight dollars.",""],
+ ["It is not perfect. At the very largest size, fifty different plans at the same moment can still take up to three seconds.",""],
+ ["And we lost two earlier runs, because the machine under them stopped. Each time, we started again from nothing.",""]]],
+["close",[
+ ["The seats' instructions never mention this product. Give them another specification, and the factory can start again.",""],
+ ["The code, the instructions and the whole conversation are public.",""]]]
+]

@@ -94,61 +94,31 @@ func (d *Draft) wantedByWeight() []wanted {
 
 // join adds, to a plan with no slot free, what takes none and closes an exposure that is not
 // accepted: a release of a shared package that is on the plan already, for further
-// deployments, and sets all of whose releases are. Rule 4 asks for none of it, and it is done
-// while many plans wait, so it looks at as little as it can.
+// deployments, and sets all of whose releases are. Rule 4 asks for none of it.
 func (d *Draft) join(w *walk, all []wanted) {
 	if d.Free() > 0 {
 		return // fill has added everything that fits, free or not
 	}
 	n := len(d.m.in.Packages)
 	var onPlan []uint64 // the wanted releases that are on the plan already
-	moved := make([]bool, len(d.m.in.Deployments))
-	for todo := all; len(todo) > 0; {
-		for i := range todo {
-			p := &todo[i]
+	for added := true; added; {
+		added = false
+		for i := range all {
+			p := &all[i]
 			deployment, pkg := int(p.order&math.MaxUint32), p.running.Package
 			// A release nothing has a slot for would take one. Most pairs end here.
 			t := d.taken[pkg]
-			if p.none || t == nil || !intersect(t, p.releases) || d.planned[deployment*n+pkg] != 0 {
+			if t == nil || !intersect(t, p.releases) || d.planned[deployment*n+pkg] != 0 {
 				continue
 			}
 			onPlan = append(onPlan[:0], p.releases...)
 			and(onPlan, t)
-			var set []Upgrade
-			if release := first(w.movable(deployment, p.running), onPlan); release >= 0 {
-				set = []Upgrade{{deployment, pkg, release}}
-			} else if d.linkedOnPlan(deployment, pkg) {
-				// beyond rules out most sets for less than it costs to look them up.
-				if none, dear := d.beyond(deployment, pkg, onPlan); !none && !dear {
-					set, _ = d.some(w, deployment, pkg, onPlan)
-				}
-			}
-			if set != nil {
+			if set, _ := d.some(w, deployment, pkg, onPlan); set != nil {
 				d.Add(set)
-				moved[deployment] = true
+				added = true // it may let a linked package of the deployment move
 			}
 		}
-		// An upgrade may let a linked package of its deployment move, and changes nothing else.
-		var again []wanted
-		for _, p := range todo {
-			if moved[p.order&math.MaxUint32] && len(d.m.links[p.running.Package]) > 0 {
-				again = append(again, p)
-			}
-		}
-		clear(moved)
-		todo = again
 	}
-}
-
-// linkedOnPlan tells whether a set of more than one upgrade could move the package without
-// taking a slot: such a set also moves a package linked to it, to a release on the plan.
-func (d *Draft) linkedOnPlan(deployment, pkg int) bool {
-	for _, q := range d.m.links[pkg] {
-		if d.taken[q] != nil && d.m.runs(deployment, q) != nil && d.planned[deployment*len(d.m.in.Packages)+q] == 0 {
-			return true
-		}
-	}
-	return false
 }
 
 // fill adds to the plan until the slots are taken or no set closes another exposure. It
@@ -314,8 +284,7 @@ func (d *Draft) some(w *walk, deployment, pkg int, allowed []uint64) (set []Upgr
 		}
 	}
 	set, costly, cut := d.seek(w, deployment, pkg, allowed)
-	// With no slot left, what did not fit will not fit later either.
-	if !cut && (!costly || d.Free() <= 0) {
+	if !costly && !cut {
 		if d.quick == nil {
 			d.quick = map[string][]Upgrade{}
 		}
